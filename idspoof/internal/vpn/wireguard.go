@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/netstack"
@@ -32,12 +31,12 @@ func wgLogger(logf Logf) *device.Logger {
 }
 
 func startWG(ctx context.Context, c *WGConf, t tun.Device, out Outbound, logf Logf) (*wgLink, error) {
-	conf, eps, err := c.uapi(ctx, out.Mark)
+	conf, eps, err := c.uapi(ctx, out)
 	if err != nil {
 		t.Close()
 		return nil, err
 	}
-	dev := device.NewDevice(t, conn.NewDefaultBind(), wgLogger(logf))
+	dev := device.NewDevice(t, out.bind(), wgLogger(logf))
 	l := &wgLink{dev: dev, endpoints: eps}
 	if err := dev.IpcSet(conf); err != nil {
 		dev.Close()

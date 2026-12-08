@@ -52,6 +52,7 @@ mount -t tmpfs tmpfs /var/lib
 mount -t tmpfs tmpfs /usr/local/bin
 mkdir -p /run/netns /run/lock
 export STATE="$WORK/state"
+unset SUDO_USER SUDO_UID SUDO_GID # exit deploy would use that account's SSH keys
 
 in_ns() { local ns="$1"; shift; nsenter --net="/run/netns/$ns" -- "$@"; }
 cl() { in_ns cl "$@"; }

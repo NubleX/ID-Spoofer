@@ -195,12 +195,12 @@ func ParseWG(body string) (*WGConf, error) {
 
 // uapi renders the configuration for the WireGuard engine. Endpoint names are
 // resolved here, once, so a later DNS change cannot move the server.
-func (c *WGConf) uapi(ctx context.Context, mark uint32) (string, []netip.AddrPort, error) {
+func (c *WGConf) uapi(ctx context.Context, out Outbound) (string, []netip.AddrPort, error) {
 	var b strings.Builder
 	var eps []netip.AddrPort
 	fmt.Fprintf(&b, "private_key=%s\nreplace_peers=true\n", hex.EncodeToString(c.PrivateKey[:]))
-	if mark != 0 {
-		fmt.Fprintf(&b, "fwmark=%d\n", mark)
+	if out.Mark != 0 {
+		fmt.Fprintf(&b, "fwmark=%d\n", out.Mark)
 	}
 	for _, p := range c.Peers {
 		fmt.Fprintf(&b, "public_key=%s\nreplace_allowed_ips=true\n", hex.EncodeToString(p.PublicKey[:]))
@@ -208,7 +208,7 @@ func (c *WGConf) uapi(ctx context.Context, mark uint32) (string, []netip.AddrPor
 			fmt.Fprintf(&b, "preshared_key=%s\n", hex.EncodeToString(p.PresharedKey[:]))
 		}
 		if p.Endpoint != "" {
-			ep, err := resolveEndpoint(ctx, p.Endpoint)
+			ep, err := resolveEndpoint(ctx, p.Endpoint, out)
 			if err != nil {
 				return "", nil, err
 			}
@@ -229,7 +229,7 @@ func (c *WGConf) uapi(ctx context.Context, mark uint32) (string, []netip.AddrPor
 	return b.String(), eps, nil
 }
 
-func resolveEndpoint(ctx context.Context, hp string) (netip.AddrPort, error) {
+func resolveEndpoint(ctx context.Context, hp string, out Outbound) (netip.AddrPort, error) {
 	host, port, err := net.SplitHostPort(hp)
 	if err != nil {
 		return netip.AddrPort{}, err
@@ -241,11 +241,9 @@ func resolveEndpoint(ctx context.Context, hp string) (netip.AddrPort, error) {
 	if a, err := netip.ParseAddr(host); err == nil {
 		return netip.AddrPortFrom(a, uint16(n)), nil
 	}
-	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	addrs, err := out.lookup(ctx, host)
 	if err != nil {
 		return netip.AddrPort{}, fmt.Errorf("resolving the server name %s: %w", host, err)
 	}
-	// Prefer IPv4: it works on machines where IPv6 is switched off.
-	sort.SliceStable(addrs, func(i, j int) bool { return addrs[i].Unmap().Is4() && !addrs[j].Unmap().Is4() })
 	return netip.AddrPortFrom(addrs[0].Unmap(), uint16(n)), nil
 }

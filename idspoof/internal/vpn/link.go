@@ -1,5 +1,5 @@
 // Package vpn connects this machine to the internet through somewhere else:
-// a WireGuard server, Tor, I2P, SSH, a proxy or URnetwork.
+// a WireGuard server, Tor, I2P, SSH or a proxy.
 //
 // Every way out is a Link, which can open connections to a name or address.
 // On top of a link sit two front ends: a local SOCKS5 port (proxy mode, which
@@ -11,7 +11,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"syscall"
 )
 
 // Link is one working way out.
@@ -29,16 +28,6 @@ type Link interface {
 
 // ErrNoUDP is returned when UDP is asked of a TCP-only link.
 var ErrNoUDP = errors.New("this connection type carries TCP only")
-
-// Outbound is how a link reaches its own server. In full mode Control marks
-// the sockets so that they bypass the tunnel they are building.
-type Outbound struct {
-	Control func(network, address string, c syscall.RawConn) error
-	// Mark is the same mark for engines that take a number (Linux).
-	Mark uint32
-}
-
-func (o Outbound) dialer() *net.Dialer { return &net.Dialer{Control: o.Control} }
 
 // Logf receives progress lines. They never contain keys or passwords.
 type Logf func(format string, args ...any)

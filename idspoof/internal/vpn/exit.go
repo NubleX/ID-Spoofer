@@ -58,7 +58,7 @@ func RunExit(c ExitConf, out Outbound, logf Logf) (*Exit, error) {
 	}
 	dial := c.dial
 	if dial == nil {
-		dial = out.dialer().DialContext
+		dial = out.Dial
 	}
 	f := newFlows(func(ctx context.Context, network, address string) (net.Conn, error) {
 		ap, err := netip.ParseAddrPort(address)

@@ -30,7 +30,7 @@ and system hardware profile to support penetration testing and security assessme
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		// Skip privilege/state setup for version, help, and the rewriter
 		// helper (it runs detached right after spawn and needs only root).
-		if cmd.Name() == "version" || cmd.Name() == "help" || cmd.Name() == "__rewriter" {
+		if cmd.Name() == "version" || cmd.Name() == "help" || cmd.Name() == "__rewriter" || cmd.Annotations["bare"] != "" {
 			return nil
 		}
 		rootless := false

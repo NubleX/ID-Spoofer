@@ -1,0 +1,417 @@
+package vpn
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+// In full mode every DNS query of this machine ends here, whichever server it
+// was meant for, and leaves through the tunnel, encrypted by default.
+
+// DefaultDNS is Quad9, a Swiss non-profit. Its address is fixed so that no
+// lookup is needed to find it.
+const DefaultDNS = "https://dns.quad9.net/dns-query"
+
+var quad9 = map[string]string{"dns.quad9.net": "9.9.9.9"}
+
+const dnsTimeout = 10 * time.Second
+
+// Addresses on the tunnel device. 198.18.0.0/15 is reserved for tests and
+// used by nobody on the internet.
+var (
+	tunAddr4 = netip.MustParseAddr("198.18.0.1")
+	tunDNS   = netip.MustParseAddr("198.18.0.2")
+	tunAddr6 = netip.MustParseAddr("fd1d:5f00::1")
+	fakeNet  = netip.MustParsePrefix("198.19.0.0/16")
+)
+
+// CheckDNS validates the DNS setting.
+func CheckDNS(s string) error { _, err := parseDNS(s); return err }
+
+type dnsSpec struct {
+	url     string   // DNS over HTTPS
+	servers []string // host:port, plain
+	local   bool     // servers are on this machine
+}
+
+func parseDNS(s string) (dnsSpec, error) {
+	if s == "" {
+		s = DefaultDNS
+	}
+	if strings.HasPrefix(s, "https://") {
+		u, err := url.Parse(s)
+		if err != nil || u.Hostname() == "" {
+			return dnsSpec{}, errors.New("the DNS address must look like https://dns.example/dns-query")
+		}
+		return dnsSpec{url: s}, nil
+	}
+	ap, err := netip.ParseAddrPort(s)
+	if err != nil {
+		a, err := netip.ParseAddr(s)
+		if err != nil {
+			return dnsSpec{}, errors.New("DNS must be an https:// address or an IP address")
+		}
+		ap = netip.AddrPortFrom(a, 53)
+	}
+	return dnsSpec{servers: []string{ap.String()}, local: ap.Addr().IsLoopback()}, nil
+}
+
+// resolver answers DNS queries.
+type resolver struct {
+	spec  dnsSpec
+	dial  DialFunc // through the tunnel
+	udp   func() bool
+	names *fakeNames
+	http  *http.Client
+	tr    *http.Transport
+}
+
+func newResolver(spec dnsSpec, dial DialFunc, udp func() bool, names *fakeNames) *resolver {
+	r := &resolver{spec: spec, dial: dial, udp: udp, names: names}
+	if spec.url != "" {
+		r.tr = &http.Transport{
+			ForceAttemptHTTP2: true, MaxIdleConns: 4, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: dnsTimeout,
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				if h, p, err := net.SplitHostPort(address); err == nil && quad9[h] != "" {
+					address = net.JoinHostPort(quad9[h], p)
+				}
+				return dial(ctx, "tcp", address)
+			},
+		}
+		r.http = &http.Client{Transport: r.tr, Timeout: dnsTimeout}
+	}
+	return r
+}
+
+// reset drops connections that belong to a link that is gone.
+func (r *resolver) reset() {
+	if r.tr != nil {
+		r.tr.CloseIdleConnections()
+	}
+}
+
+// localOnly are names that mean something only on this network. Asking a
+// public server about them would tell it what is here.
+func localOnly(name string) bool {
+	n := strings.ToLower(strings.TrimSuffix(name, "."))
+	if n == "" {
+		return false
+	}
+	if !strings.Contains(n, ".") {
+		return true
+	}
+	for _, s := range []string{".local", ".localhost", ".lan", ".home", ".internal", ".home.arpa", ".fritz.box",
+		".10.in-addr.arpa", ".168.192.in-addr.arpa", ".254.169.in-addr.arpa", ".127.in-addr.arpa", ".d.f.ip6.arpa", ".c.f.ip6.arpa", ".8.e.f.ip6.arpa"} {
+		if strings.HasSuffix(n, s) {
+			return true
+		}
+	}
+	for i := 16; i < 32; i++ {
+		if strings.HasSuffix(n, fmt.Sprintf(".%d.172.in-addr.arpa", i)) {
+			return true
+		}
+	}
+	return false
+}
+
+// answer handles one query and always returns a reply, or nil for garbage.
+func (r *resolver) answer(ctx context.Context, q []byte) []byte {
+	var p dnsmessage.Parser
+	h, err := p.Start(q)
+	if err != nil || h.Response {
+		return nil
+	}
+	question, err := p.Question()
+	if err != nil {
+		return reply(h, nil, dnsmessage.RCodeFormatError, netip.Addr{})
+	}
+	name := question.Name.String()
+	if network := overlay(name); network != "" {
+		if r.names == nil || !r.names.has(network) {
+			return reply(h, &question, dnsmessage.RCodeNameError, netip.Addr{})
+		}
+		if question.Type != dnsmessage.TypeA {
+			return reply(h, &question, dnsmessage.RCodeSuccess, netip.Addr{})
+		}
+		return reply(h, &question, dnsmessage.RCodeSuccess, r.names.address(name))
+	}
+	if localOnly(name) {
+		return reply(h, &question, dnsmessage.RCodeNameError, netip.Addr{})
+	}
+	for range 2 { // a kept connection may have died without a word
+		var out []byte
+		if out, err = r.exchange(ctx, q); err == nil && len(out) >= 12 {
+			copy(out[:2], q[:2])
+			return out
+		}
+		r.reset()
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return reply(h, &question, dnsmessage.RCodeServerFailure, netip.Addr{})
+}
+
+func reply(h dnsmessage.Header, q *dnsmessage.Question, code dnsmessage.RCode, a netip.Addr) []byte {
+	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: h.ID, Response: true, OpCode: h.OpCode, RecursionDesired: h.RecursionDesired, RecursionAvailable: true, RCode: code})
+	b.EnableCompression()
+	if q != nil {
+		b.StartQuestions()
+		b.Question(*q)
+		if a.IsValid() {
+			b.StartAnswers()
+			b.AResource(dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, TTL: 60}, dnsmessage.AResource{A: a.As4()})
+		}
+	}
+	out, err := b.Finish()
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
+func (r *resolver) exchange(ctx context.Context, q []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, dnsTimeout)
+	defer cancel()
+	if r.http != nil {
+		// RFC 8484: the ID is zero so that replies can be cached.
+		body := append([]byte{0, 0}, q[2:]...)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.spec.url, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/dns-message")
+		req.Header.Set("Accept", "application/dns-message")
+		req.Header.Set("User-Agent", "")
+		resp, err := r.http.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("the DNS server answered %s", resp.Status)
+		}
+		return io.ReadAll(io.LimitReader(resp.Body, 65535))
+	}
+	dial := r.dial
+	if r.spec.local {
+		dial = (&net.Dialer{}).DialContext
+	}
+	var err error
+	for _, s := range r.spec.servers {
+		var out []byte
+		if r.spec.local || r.udp() {
+			if out, err = exchangeUDP(ctx, dial, s, q); err == nil && out[2]&2 == 0 {
+				return out, nil
+			}
+		}
+		if out, err = exchangeTCP(ctx, dial, s, q); err == nil {
+			return out, nil
+		}
+	}
+	return nil, err
+}
+
+func exchangeUDP(ctx context.Context, dial DialFunc, server string, q []byte) ([]byte, error) {
+	c, err := dial(ctx, "udp", server)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	buf := make([]byte, 65535)
+	for range 3 {
+		if _, err = c.Write(q); err != nil {
+			return nil, err
+		}
+		c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var n int
+		if n, err = c.Read(buf); err == nil && n >= 12 && bytes.Equal(buf[:2], q[:2]) {
+			return buf[:n], nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	if err == nil {
+		err = errors.New("the DNS server sent nonsense")
+	}
+	return nil, err
+}
+
+func exchangeTCP(ctx context.Context, dial DialFunc, server string, q []byte) ([]byte, error) {
+	c, err := dial(ctx, "tcp", server)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(dnsTimeout))
+	if err := writeDNS(c, q); err != nil {
+		return nil, err
+	}
+	out, err := readDNS(c)
+	if err == nil && len(out) < 12 {
+		err = errors.New("the DNS server sent nonsense")
+	}
+	return out, err
+}
+
+func writeDNS(w io.Writer, m []byte) error {
+	_, err := w.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(m))), m...))
+	return err
+}
+
+func readDNS(r io.Reader) ([]byte, error) {
+	var n uint16
+	if err := binary.Read(r, binary.BigEndian, &n); err != nil {
+		return nil, err
+	}
+	b := make([]byte, n)
+	_, err := io.ReadFull(r, b)
+	return b, err
+}
+
+// truncate shortens a reply that does not fit into the client's UDP packet.
+// The client then asks again over TCP.
+func truncate(q, out []byte) []byte {
+	limit := 512
+	var p dnsmessage.Parser
+	if _, err := p.Start(q); err == nil && p.SkipAllQuestions() == nil && p.SkipAllAnswers() == nil && p.SkipAllAuthorities() == nil {
+		for {
+			h, err := p.AdditionalHeader()
+			if err != nil {
+				break
+			}
+			if h.Type == dnsmessage.TypeOPT {
+				limit = max(limit, min(int(h.Class), 1232))
+			}
+			if p.SkipAdditional() != nil {
+				break
+			}
+		}
+	}
+	if len(out) <= limit {
+		return out
+	}
+	var op dnsmessage.Parser
+	h, err := op.Start(out)
+	if err != nil {
+		return nil
+	}
+	question, err := op.Question()
+	if err != nil {
+		return nil
+	}
+	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: h.ID, Response: true, Truncated: true, RecursionDesired: true, RecursionAvailable: true, RCode: h.RCode})
+	b.StartQuestions()
+	b.Question(question)
+	short, _ := b.Finish()
+	return short
+}
+
+// serveUDP answers the queries of one socket on this machine.
+func (r *resolver) serveUDP(c net.Conn) {
+	defer c.Close()
+	var wg sync.WaitGroup
+	defer wg.Wait() // answers still under way need the socket
+	buf := make([]byte, 4096)
+	for {
+		c.SetReadDeadline(time.Now().Add(dnsTimeout))
+		n, err := c.Read(buf)
+		if err != nil {
+			return
+		}
+		q := append([]byte(nil), buf[:n]...)
+		wg.Add(1)
+		go func() { // one slow name must not hold up the others
+			defer wg.Done()
+			if out := r.answer(context.Background(), q); out != nil {
+				c.Write(truncate(q, out))
+			}
+		}()
+	}
+}
+
+func (r *resolver) serveTCP(c net.Conn) {
+	defer c.Close()
+	for {
+		c.SetDeadline(time.Now().Add(30 * time.Second))
+		q, err := readDNS(c)
+		if err != nil {
+			return
+		}
+		out := r.answer(context.Background(), q)
+		if out == nil || writeDNS(c, out) != nil {
+			return
+		}
+	}
+}
+
+// overlay names the network a special name belongs to, or "".
+func overlay(name string) string {
+	n := strings.ToLower(strings.TrimSuffix(name, "."))
+	for _, s := range []string{"onion", "i2p"} {
+		if n == s || strings.HasSuffix(n, "."+s) {
+			return s
+		}
+	}
+	return ""
+}
+
+// fakeNames gives .onion and .i2p names an address to connect to. The address
+// is turned back into the name before anything leaves this machine.
+type fakeNames struct {
+	networks map[string]bool
+	mu       sync.Mutex
+	next     uint16
+	byName   map[string]netip.Addr
+	byAddr   map[netip.Addr]string
+}
+
+func newFakeNames(networks ...string) *fakeNames {
+	f := &fakeNames{networks: map[string]bool{}, byName: map[string]netip.Addr{}, byAddr: map[netip.Addr]string{}}
+	for _, n := range networks {
+		f.networks[n] = true
+	}
+	return f
+}
+
+func (f *fakeNames) has(network string) bool { return f.networks[network] }
+
+func (f *fakeNames) address(name string) netip.Addr {
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if a, ok := f.byName[name]; ok {
+		return a
+	}
+	f.next++
+	if f.next == 0 || f.next == 0xffff {
+		f.next = 1
+	}
+	b := fakeNet.Addr().As4()
+	binary.BigEndian.PutUint16(b[2:], f.next)
+	a := netip.AddrFrom4(b)
+	delete(f.byName, f.byAddr[a]) // the oldest name makes room
+	f.byName[name], f.byAddr[a] = a, name
+	return a
+}
+
+func (f *fakeNames) name(a netip.Addr) (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, ok := f.byAddr[a]
+	return n, ok
+}

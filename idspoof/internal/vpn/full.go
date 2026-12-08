@@ -1,0 +1,146 @@
+package vpn
+
+import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"sync"
+
+	"golang.zx2c4.com/wireguard/tun"
+)
+
+// Full mode: a TUN device receives everything this machine sends to the
+// internet, and the flows behind it carry it on through the current link.
+// While no link is up the device stays, so traffic waits or fails but never
+// leaves by the direct way.
+
+// tunMTU fits inside WireGuard on an ordinary network.
+const tunMTU = 1420
+
+// tunHead is the room the engine needs in front of each packet.
+const tunHead = 32
+
+// setup is what the operating system must be told.
+type setup struct {
+	up, down []command
+}
+
+type fullMode struct {
+	dev   tun.Device
+	pipe  *pipe
+	flows *flows
+	guard *guard
+	logf  Logf
+	wg    sync.WaitGroup
+}
+
+func startFull(f *flows, logf Logf) (*fullMode, error) {
+	dev, err := tun.CreateTUN(tunName, tunMTU)
+	if err != nil {
+		return nil, fmt.Errorf("creating the network device: %w", tunHint(err))
+	}
+	name, err := dev.Name()
+	if err != nil {
+		dev.Close()
+		return nil, err
+	}
+	p, err := newPipe(tunMTU, f)
+	if err != nil {
+		dev.Close()
+		return nil, err
+	}
+	m := &fullMode{dev: dev, pipe: p, flows: f, logf: logf}
+	m.wg.Add(3)
+	go func() {
+		defer m.wg.Done()
+		for range dev.Events() {
+		}
+	}()
+	go m.inbound()
+	go m.outbound()
+
+	s, err := systemSetup(name)
+	if err != nil {
+		m.Close()
+		return nil, err
+	}
+	runAll(s.down) // whatever a session that was killed together with its guard left
+	if m.guard, err = startGuard(s.down); err != nil {
+		m.Close()
+		return nil, err
+	}
+	for _, c := range s.up {
+		if err := c.run(); err != nil && !c.MayFail {
+			m.Close()
+			return nil, err
+		}
+	}
+	return m, nil
+}
+
+// Close gives the system its own routes and DNS back, then removes the device.
+func (m *fullMode) Close() {
+	if m.guard != nil {
+		if err := m.guard.release(); err != nil {
+			m.logf("cleaning up: %v", err)
+		}
+	}
+	m.flows.stop()
+	m.dev.Close()
+	m.pipe.Close()
+	m.wg.Wait()
+}
+
+// outbound moves packets from this machine into the flows.
+func (m *fullMode) outbound() {
+	defer m.wg.Done()
+	n := m.dev.BatchSize()
+	bufs, sizes := make([][]byte, n), make([]int, n)
+	for i := range bufs {
+		bufs[i] = make([]byte, tunHead+65535)
+	}
+	pkts := make([][]byte, 0, n)
+	for {
+		got, err := m.dev.Read(bufs, sizes, tunHead)
+		if got == 0 && err != nil {
+			if !isClosed(err) {
+				m.logf("the network device stopped: %v", err)
+			}
+			return
+		}
+		pkts = pkts[:0]
+		for i := range got {
+			if sizes[i] > 0 {
+				pkts = append(pkts, bufs[i][:tunHead+sizes[i]])
+			}
+		}
+		m.pipe.Write(pkts, tunHead)
+	}
+}
+
+// inbound moves replies back.
+func (m *fullMode) inbound() {
+	defer m.wg.Done()
+	buf := [][]byte{make([]byte, tunHead+65535)}
+	sizes := []int{0}
+	for {
+		if _, err := m.pipe.Read(buf, sizes, tunHead); err != nil {
+			return
+		}
+		if sizes[0] == 0 {
+			continue
+		}
+		if _, err := m.dev.Write([][]byte{buf[0][:tunHead+sizes[0]]}, tunHead); isClosed(err) {
+			return
+		}
+	}
+}
+
+func isClosed(err error) bool { return errors.Is(err, os.ErrClosed) }
+
+// goesOut reports whether full mode carries traffic to an address.
+// Broadcasts and multicast belong to the local network.
+func goesOut(a netip.Addr) bool {
+	return a.IsValid() && !a.IsMulticast() && !a.IsLoopback() && !a.IsUnspecified() && !a.IsLinkLocalUnicast() && a != netip.AddrFrom4([4]byte{255, 255, 255, 255})
+}

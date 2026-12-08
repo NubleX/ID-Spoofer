@@ -64,6 +64,7 @@ exec \$b switch_root /new /bin/bash -c '
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 mount -t cgroup2 cgroup2 /sys/fs/cgroup 2>/dev/null
 ip link set lo up
+modprobe tun # no udev here to load it on demand
 $T/job; echo "VMEXIT:\$?"; sync; echo o >/proc/sysrq-trigger; while :; do :; done'
 EOI
 chmod +x "$T/i/init"

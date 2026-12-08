@@ -256,7 +256,7 @@ func TestProgramConfigs(t *testing.T) {
 			t.Errorf("accepted %+v", s)
 		}
 	}
-	h, err := hysteriaConf("server: example.com:443\nauth: x\ntun:\n  name: evil\nsocks5:\n  listen: 0.0.0.0:1\n", 77)
+	h, _, err := hysteriaConf("server: example.com:443\nauth: x\ntun:\n  name: evil\nsocks5:\n  listen: 0.0.0.0:1\n", 77)
 	if err != nil || strings.Contains(h, "evil") || strings.Contains(h, "0.0.0.0") || !strings.Contains(h, "127.0.0.1:77") {
 		t.Errorf("hysteria: %v\n%s", err, h)
 	}

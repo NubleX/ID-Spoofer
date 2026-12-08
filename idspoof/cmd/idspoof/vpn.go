@@ -29,7 +29,11 @@ import (
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/vpn"
 )
 
-var rootless = map[string]string{"rootless": "yes"}
+var (
+	rootless = map[string]string{"rootless": "yes"}
+	// bare commands are small helpers that need no state and no log.
+	bare = map[string]string{"rootless": "yes", "bare": "yes"}
+)
 
 var vpnCmd = &cobra.Command{
 	Use:         "vpn",
@@ -57,6 +61,8 @@ var vpnOpts struct {
 	mode   string
 	listen string
 	name   string
+	dns    string
+	with   []string
 	json   bool
 }
 
@@ -64,6 +70,8 @@ func init() {
 	up := &cobra.Command{Use: "up [profile...]", Short: "Connect; with several profiles, use the first that works", RunE: runVPNUp, SilenceUsage: true}
 	up.Flags().StringVar(&vpnOpts.mode, "mode", "", "proxy or full")
 	up.Flags().StringVar(&vpnOpts.listen, "listen", vpn.DefaultListen, "SOCKS5 address (loopback only)")
+	up.Flags().StringVar(&vpnOpts.dns, "dns", "", "DNS in full mode: an https:// address or an IP (default "+vpn.DefaultDNS+")")
+	up.Flags().StringSliceVar(&vpnOpts.with, "with", nil, "Also run tor and/or i2p, for .onion and .i2p sites")
 	down := &cobra.Command{Use: "down", Short: "Disconnect", Args: cobra.NoArgs, RunE: runVPNDown, SilenceUsage: true}
 	st := &cobra.Command{Use: "status", Short: "Show the connection", Args: cobra.NoArgs, RunE: runVPNStatus, SilenceUsage: true}
 	st.Flags().BoolVar(&vpnOpts.json, "json", false, "Print as JSON")
@@ -73,14 +81,22 @@ func init() {
 	rm := &cobra.Command{Use: "remove <profile>", Short: "Delete a saved profile", Args: cobra.ExactArgs(1), RunE: runVPNRemove, SilenceUsage: true}
 	check := &cobra.Command{Use: "check", Short: "Ask a public service which address it sees", Args: cobra.NoArgs, RunE: runVPNCheck, SilenceUsage: true}
 	vpnCmd.AddCommand(up, down, st, list, imp, rm, check)
-	rootCmd.AddCommand(vpnCmd, &cobra.Command{
-		Use: vpn.HelperArg, Hidden: true, Annotations: rootless, SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-			return vpn.RunHelper(ctx, cfg.StateDir, os.Stdin, os.Stdout, os.Stderr)
-		},
-	})
+	hidden := func(use string, args cobra.PositionalArgs, run func([]string) error) *cobra.Command {
+		return &cobra.Command{Use: use, Hidden: true, Annotations: bare, SilenceUsage: true, SilenceErrors: true, Args: args,
+			RunE: func(_ *cobra.Command, a []string) error { return run(a) }}
+	}
+	rootCmd.AddCommand(vpnCmd,
+		hidden(vpn.GuardArg, cobra.NoArgs, func([]string) error { return vpn.RunGuard(os.Stdin, os.Stdout) }),
+		hidden(vpn.DNSRuleArg, cobra.ExactArgs(1), func(a []string) error { return vpn.SetDNSRule(a[0] == "on") }),
+		hidden(vpn.PipeArg, cobra.ExactArgs(3), func(a []string) error { return vpn.RunPipe(a[0], a[1], a[2], os.Stdin, os.Stdout) }),
+		&cobra.Command{
+			Use: vpn.HelperArg, Hidden: true, Annotations: rootless, SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs,
+			RunE: func(*cobra.Command, []string) error {
+				ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+				defer stop()
+				return vpn.RunHelper(ctx, cfg.StateDir, os.Stdin, os.Stdout, os.Stderr)
+			},
+		})
 }
 
 func profileStore() (*profile.Store, error) {
@@ -172,7 +188,7 @@ func runVPNUp(cmd *cobra.Command, args []string) error {
 	if !cfg.Quiet {
 		fmt.Printf("Connecting (%s mode)...\n", mode)
 	}
-	st, err := vpn.Start(cfg.StateDir, vpn.Job{Profiles: profs, Mode: mode, Listen: vpnOpts.listen})
+	st, err := vpn.Start(cfg.StateDir, vpn.Job{Profiles: profs, Mode: mode, Listen: vpnOpts.listen, DNS: vpnOpts.dns, With: vpnOpts.with})
 	if err != nil {
 		return err
 	}
@@ -191,6 +207,15 @@ func printVPN(st vpn.Status) {
 	fmt.Printf("%s  %s (%s), %s mode\n", mark, ui.Bold(st.Profile), st.Tunnel, st.Mode)
 	if st.State == vpn.StateUp {
 		fmt.Printf("  since %s\n", st.Since.Local().Format("15:04:05"))
+	}
+	if st.Mode == vpn.ModeFull {
+		fmt.Printf("  all traffic of this machine uses it; DNS goes to %s\n", st.DNS)
+		if st.State != vpn.StateUp {
+			fmt.Println("  until it is back nothing gets out; `idspoof vpn down` returns to the direct connection")
+		}
+	}
+	if len(st.With) > 0 {
+		fmt.Printf("  next to it: %s\n", strings.Join(st.With, ", "))
 	}
 	if st.Mode == vpn.ModeProxy {
 		fmt.Printf("  point programs at socks5h://%s; everything else still goes out directly\n", st.Listen)

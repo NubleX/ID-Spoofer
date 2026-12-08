@@ -148,22 +148,39 @@ func (c *child) waitReady(ctx context.Context, ready <-chan struct{}) error {
 type childLink struct {
 	*proxyLink
 	child *child
-	dir   string
+	res   resources
+}
+
+// resources are what a running child needs around it.
+type resources struct {
+	dir   string       // its private files
+	socks *SocksServer // its way out in full mode
+	udp   *udpRelay
+}
+
+func (r resources) Close() error {
+	if r.socks != nil {
+		r.socks.Close()
+	}
+	if r.udp != nil {
+		r.udp.Close()
+	}
+	return os.RemoveAll(r.dir)
 }
 
 func (l *childLink) Healthy() error { return l.child.alive() }
 
 func (l *childLink) Close() error {
 	l.child.stop()
-	return os.RemoveAll(l.dir)
+	return l.res.Close()
 }
 
 // openChild connects to the SOCKS port of a running child.
-func openChild(ctx context.Context, c *child, port int, dir string, udp bool) (Link, error) {
+func openChild(ctx context.Context, c *child, port int, res resources, udp bool) (Link, error) {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	if err := waitPort(ctx, addr, c.dead); err != nil {
 		c.stop()
-		os.RemoveAll(dir)
+		res.Close()
 		if t := c.tail(); t != "" {
 			err = errors.New(t)
 		}
@@ -172,10 +189,10 @@ func openChild(ctx context.Context, c *child, port int, dir string, udp bool) (L
 	l, err := OpenProxy(ctx, "socks5://"+addr, Outbound{})
 	if err != nil {
 		c.stop()
-		os.RemoveAll(dir)
+		res.Close()
 		return nil, err
 	}
 	p := l.(*proxyLink)
 	p.udp = udp
-	return &childLink{p, c, dir}, nil
+	return &childLink{p, c, res}, nil
 }

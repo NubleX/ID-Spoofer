@@ -19,7 +19,8 @@ type Profile struct {
 // Env is what opening a link needs from its surroundings.
 type Env struct {
 	Out  Outbound
-	Base string // directory for the files of external programs
+	Via  DialFunc // set: external programs must go out this way
+	Base string   // directory for the files of external programs
 	Logf Logf
 }
 
@@ -33,7 +34,7 @@ type kind struct {
 var kinds = map[string]kind{
 	"wireguard": {1, 25 * time.Second, openWG},
 	"quic": {2, 25 * time.Second, func(ctx context.Context, p Profile, e Env) (Link, error) {
-		return OpenHysteria(ctx, p.Body, e.Base, e.Logf)
+		return OpenHysteria(ctx, p.Body, e)
 	}},
 	"shadowsocks": {3, 25 * time.Second, func(ctx context.Context, p Profile, e Env) (Link, error) {
 		u, err := ssURL(p.Body)
@@ -56,14 +57,14 @@ var kinds = map[string]kind{
 		if err := strict(p.Body, &c); err != nil {
 			return nil, err
 		}
-		return OpenSSH(ctx, c, e.Base, e.Logf)
+		return OpenSSH(ctx, c, e)
 	}},
 	"tor": {7, 3 * time.Minute, func(ctx context.Context, p Profile, e Env) (Link, error) {
 		var c TorConf
 		if err := strict(p.Body, &c); err != nil {
 			return nil, err
 		}
-		return OpenTor(ctx, c, e.Base, e.Logf)
+		return OpenTor(ctx, c, e)
 	}},
 	"tor-over-vpn": {8, 4 * time.Minute, openTorOverVPN},
 	"i2p": {9, time.Minute, func(ctx context.Context, p Profile, e Env) (Link, error) {
@@ -71,7 +72,7 @@ var kinds = map[string]kind{
 		if err := strict(p.Body, &c); err != nil {
 			return nil, err
 		}
-		return OpenI2P(ctx, c, e.Base, e.Logf)
+		return OpenI2P(ctx, c, e)
 	}},
 }
 
@@ -99,7 +100,7 @@ func Check(tunnel, body string) error {
 		_, err := ssURL(body)
 		return err
 	case "quic":
-		_, err := hysteriaConf(body, 1)
+		_, _, err := hysteriaConf(body, 1)
 		return err
 	case "ssh":
 		var c SSHConf
@@ -152,7 +153,6 @@ func Open(ctx context.Context, p Profile, e Env) (Link, error) {
 type stacked struct {
 	Link
 	under Link
-	socks *SocksServer
 }
 
 func (s *stacked) Healthy() error {
@@ -164,28 +164,22 @@ func (s *stacked) Healthy() error {
 
 func (s *stacked) Close() error {
 	err := s.Link.Close()
-	s.socks.Close()
 	s.under.Close()
 	return err
 }
 
-// openTorOverVPN gives Tor a SOCKS port inside the VPN as its only way out, so
-// the network sees the VPN and the VPN sees Tor.
+// openTorOverVPN gives Tor the VPN as its only way out, so the network sees
+// the VPN and the VPN sees Tor.
 func openTorOverVPN(ctx context.Context, p Profile, e Env) (Link, error) {
 	under, err := openWG(ctx, p, e)
 	if err != nil {
 		return nil, fmt.Errorf("VPN layer: %w", err)
 	}
-	s, err := ServeSocks("127.0.0.1:0", under.DialContext)
+	e.Via = under.DialContext
+	tor, err := OpenTor(ctx, TorConf{}, e)
 	if err != nil {
-		under.Close()
-		return nil, err
-	}
-	tor, err := OpenTor(ctx, TorConf{upstream: s.Addr()}, e.Base, e.Logf)
-	if err != nil {
-		s.Close()
 		under.Close()
 		return nil, fmt.Errorf("Tor layer: %w", err)
 	}
-	return &stacked{tor, under, s}, nil
+	return &stacked{tor, under}, nil
 }

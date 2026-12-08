@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"sync"
 	"time"
@@ -24,6 +25,10 @@ type Job struct {
 	Profiles []Profile `json:"profiles"` // tried in order
 	Mode     string    `json:"mode"`
 	Listen   string    `json:"listen,omitempty"`
+	// DNS is where full mode sends DNS queries: an https:// address or an IP.
+	DNS string `json:"dns,omitempty"`
+	// With runs tor or i2p next to the connection, for .onion or .i2p names.
+	With []string `json:"with,omitempty"`
 }
 
 // States of a session.
@@ -42,6 +47,8 @@ type Status struct {
 	Mode    string    `json:"mode,omitempty"`
 	Listen  string    `json:"listen,omitempty"`
 	Since   time.Time `json:"since,omitempty"`
+	DNS     string    `json:"dns,omitempty"`
+	With    []string  `json:"with,omitempty"`
 	Error   string    `json:"error,omitempty"`
 	PID     int       `json:"pid,omitempty"`
 }
@@ -55,6 +62,9 @@ type Runner struct {
 	env  Env
 	t    timing
 	open func(context.Context, Profile, Env) (Link, error)
+
+	names *fakeNames
+	side  map[string]*sideNet // by network: onion, i2p
 
 	mu   sync.Mutex
 	link Link
@@ -72,15 +82,40 @@ func NewRunner(job Job, env Env) (*Runner, error) {
 	if job.Mode != ModeProxy && job.Mode != ModeFull {
 		return nil, fmt.Errorf("mode must be %s or %s", ModeProxy, ModeFull)
 	}
-	if job.Mode == ModeFull {
-		return nil, errors.New("full mode is not ready yet; use --mode proxy")
-	}
 	if job.Listen == "" {
 		job.Listen = DefaultListen
 	}
-	return &Runner{job: job, env: env, open: Open,
+	if err := CheckDNS(job.DNS); err != nil {
+		return nil, err
+	}
+	r := &Runner{job: job, env: env, open: Open, side: map[string]*sideNet{},
 		t:  timing{5 * time.Second, 2 * time.Second, time.Minute},
-		st: Status{State: StateConnecting, Mode: job.Mode, PID: os.Getpid()}}, nil
+		st: Status{State: StateConnecting, Mode: job.Mode, With: job.With, PID: os.Getpid()}}
+	if job.Mode == ModeFull {
+		r.st.DNS = job.DNS
+		if job.DNS == "" {
+			r.st.DNS = DefaultDNS
+		}
+	}
+	nets := map[string]bool{}
+	for _, p := range job.Profiles {
+		if n := overlayOf(p.Tunnel); n != "" {
+			nets[n] = true
+		}
+	}
+	for _, t := range job.With {
+		if t != "tor" && t != "i2p" {
+			return nil, fmt.Errorf("only tor and i2p can run next to a connection, not %q", t)
+		}
+		n := overlayOf(t)
+		if !nets[n] {
+			r.side[n] = &sideNet{tunnel: t}
+		}
+		nets[n] = true
+	}
+	r.names = newFakeNames()
+	r.names.networks = nets
+	return r, nil
 }
 
 // Status returns the current state.
@@ -99,13 +134,48 @@ func (r *Runner) set(f func(*Status)) {
 // Dial opens a connection through the current link. Without a link it fails:
 // nothing ever falls back to the direct connection.
 func (r *Runner) Dial(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	if a, err := netip.ParseAddr(host); err == nil {
+		if fakeNet.Contains(a) {
+			n, ok := r.names.name(a)
+			if !ok {
+				return nil, errors.New("this address is no longer in use")
+			}
+			host = n
+		} else if !goesOut(a) {
+			return nil, fmt.Errorf("%s is not an address on the internet", a)
+		}
+	}
+	ov := overlay(host)
+	if ov != "" {
+		address = net.JoinHostPort(host, port)
+		if network != "tcp" {
+			return nil, ErrNoUDP
+		}
+		if s := r.side[ov]; s != nil {
+			return s.dial(ctx, network, address)
+		}
+	}
 	r.mu.Lock()
-	l := r.link
+	l, tunnel := r.link, r.st.Tunnel
 	r.mu.Unlock()
 	if l == nil {
 		return nil, errors.New("the VPN is not connected at the moment")
 	}
+	if ov != "" && overlayOf(tunnel) != ov {
+		return nil, fmt.Errorf("%s needs %s running next to this connection", host, map[string]string{"onion": "tor", "i2p": "i2p"}[ov])
+	}
 	return l.DialContext(ctx, network, address)
+}
+
+// udp reports whether the current link carries UDP.
+func (r *Runner) udp() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.link != nil && r.link.UDP()
 }
 
 // connect tries every profile once, starting at first, and returns the index
@@ -136,12 +206,20 @@ func (r *Runner) connect(ctx context.Context, first int) (Link, int, error) {
 func (r *Runner) Run(ctx context.Context, ready func(error)) error {
 	defer r.set(func(s *Status) { s.State = StateDown })
 	socks, err := ServeSocks(r.job.Listen, r.Dial)
-	if err != nil {
+	switch {
+	case err == nil:
+		defer socks.Close()
+		r.set(func(s *Status) { s.Listen = socks.Addr() })
+	case r.job.Mode == ModeProxy:
 		ready(err)
 		return err
+	default:
+		r.env.Logf("no SOCKS port: %v", err)
 	}
-	defer socks.Close()
-	r.set(func(s *Status) { s.Listen = socks.Addr() })
+	ctx, cancel := context.WithCancel(ctx)
+	var sides sync.WaitGroup
+	defer func() { cancel(); sides.Wait() }()
+	var dns *resolver
 
 	cur, up := 0, false
 	wait := r.t.retry
@@ -175,7 +253,31 @@ func (r *Runner) Run(ctx context.Context, ready func(error)) error {
 		r.st.State, r.st.Since, r.st.Error = StateUp, time.Now(), ""
 		r.mu.Unlock()
 		r.env.Logf("connected: %s", r.job.Profiles[n].Name)
+		if dns != nil {
+			dns.reset()
+		}
 		if !up {
+			if r.job.Mode == ModeFull {
+				// The link works, so the system can be changed now.
+				f := newFlows(r.Dial, r.env.Logf)
+				spec, _ := parseDNS(r.job.DNS)
+				dns = newResolver(spec, r.Dial, r.udp, r.names)
+				f.dns = dns
+				f.accept = func(to netip.AddrPort) bool {
+					return to.Port() == 53 || goesOut(to.Addr()) && !fakeNet.Contains(to.Addr()) && r.udp()
+				}
+				m, err := startFull(f, r.env.Logf)
+				if err != nil {
+					link.Close()
+					ready(err)
+					return err
+				}
+				defer m.Close()
+			}
+			for _, s := range r.side {
+				sides.Add(1)
+				go func() { defer sides.Done(); r.keep(ctx, s) }()
+			}
 			up = true
 			ready(nil)
 		}
@@ -195,9 +297,81 @@ func (r *Runner) Run(ctx context.Context, ready func(error)) error {
 	}
 }
 
+// sideNet is Tor or I2P running next to the main connection.
+type sideNet struct {
+	tunnel string
+	mu     sync.Mutex
+	link   Link
+}
+
+func (s *sideNet) set(l Link) {
+	s.mu.Lock()
+	s.link = l
+	s.mu.Unlock()
+}
+
+func (s *sideNet) dial(ctx context.Context, network, address string) (net.Conn, error) {
+	s.mu.Lock()
+	l := s.link
+	s.mu.Unlock()
+	if l == nil {
+		return nil, fmt.Errorf("%s is still starting", s.tunnel)
+	}
+	return l.DialContext(ctx, network, address)
+}
+
+// overlayOf names the special names a connection type can reach.
+func overlayOf(tunnel string) string {
+	switch tunnel {
+	case "tor", "tor-over-vpn":
+		return "onion"
+	case "i2p":
+		return "i2p"
+	}
+	return ""
+}
+
+// keep holds a side network open. It runs inside the main connection, so the
+// local network does not see it, unless that is itself Tor or I2P.
+func (r *Runner) keep(ctx context.Context, s *sideNet) {
+	env := r.env
+	env.Via = func(ctx context.Context, network, address string) (net.Conn, error) {
+		return r.Dial(ctx, network, address)
+	}
+	for _, p := range r.job.Profiles {
+		if overlayOf(p.Tunnel) != "" {
+			env.Via = nil
+		}
+	}
+	for wait := r.t.retry; ctx.Err() == nil; wait = min(wait*2, r.t.maxRetry) {
+		l, err := r.open(ctx, Profile{Name: s.tunnel, Tunnel: s.tunnel}, env)
+		if err == nil {
+			s.set(l)
+			r.env.Logf("%s is ready", s.tunnel)
+			wait = r.t.retry
+			err = r.watch(ctx, l)
+			s.set(nil)
+			l.Close()
+		}
+		if err != nil && ctx.Err() == nil {
+			r.env.Logf("%s: %v", s.tunnel, err)
+		}
+		pause(ctx, wait)
+	}
+}
+
 // watch returns nil when ctx ends and an error when the link is dead.
 func (r *Runner) watch(ctx context.Context, l Link) error {
+	card := ""
+	if r.env.Out.uplink != nil {
+		card = r.env.Out.uplink()
+	}
 	for pause(ctx, r.t.check) {
+		if card != "" {
+			if now := r.env.Out.uplink(); now != "" && now != card {
+				return fmt.Errorf("this machine moved from %s to %s", card, now)
+			}
+		}
 		if err := l.Healthy(); err != nil {
 			return err
 		}

@@ -23,10 +23,8 @@ type TorConf struct {
 	Transport string `yaml:"transport"`
 	// Country limits the exit to one country, as a two-letter code.
 	Country string `yaml:"country"`
-	// upstream is a local SOCKS port Tor itself must go through (Tor over
-	// VPN).
+	// upstream is a local SOCKS port Tor itself must go through.
 	upstream string
-	dnsPort  int
 }
 
 var (
@@ -42,9 +40,6 @@ func (t TorConf) torrc(dir string, port int) (string, error) {
 	fmt.Fprintf(&b, "__OwningControllerProcess %d\n", os.Getpid())
 	if t.upstream != "" {
 		fmt.Fprintf(&b, "Socks5Proxy %s\n", t.upstream)
-	}
-	if t.dnsPort != 0 {
-		fmt.Fprintf(&b, "DNSPort 127.0.0.1:%d\n", t.dnsPort)
 	}
 	if t.Country != "" {
 		if !countryRe.MatchString(t.Country) {
@@ -83,7 +78,7 @@ func quote(p string) string {
 }
 
 // OpenTor starts Tor and waits until it has built a circuit.
-func OpenTor(ctx context.Context, t TorConf, base string, logf Logf) (Link, error) {
+func OpenTor(ctx context.Context, t TorConf, e Env) (Link, error) {
 	bin, err := findProgram("tor")
 	if err != nil {
 		return nil, err
@@ -92,37 +87,45 @@ func OpenTor(ctx context.Context, t TorConf, base string, logf Logf) (Link, erro
 	if err != nil {
 		return nil, err
 	}
-	dir, err := workDir(base, "tor", "")
+	dir, err := workDir(e.Base, "tor", "")
 	if err != nil {
 		return nil, err
+	}
+	res := resources{dir: dir}
+	if res.socks, err = e.relaySocks(); err != nil {
+		res.Close()
+		return nil, err
+	}
+	if res.socks != nil {
+		t.upstream = res.socks.Addr()
 	}
 	rc, err := t.torrc(dir, port)
 	if err == nil {
 		rc, err = handOver(dir, "torrc", rc)
 	}
 	if err != nil {
-		os.RemoveAll(dir)
+		res.Close()
 		return nil, err
 	}
 	ready := make(chan struct{})
 	var once sync.Once
 	c, err := startChild(bin, dir, []string{"-f", rc, "--defaults-torrc", os.DevNull}, childOpts{Line: func(l string) {
 		if _, p, ok := strings.Cut(l, "Bootstrapped "); ok {
-			logf("tor: %s", p)
+			e.Logf("tor: %s", p)
 			if strings.HasPrefix(p, "100%") {
 				once.Do(func() { close(ready) })
 			}
 		}
 	}})
 	if err != nil {
-		os.RemoveAll(dir)
+		res.Close()
 		return nil, err
 	}
 	if err := c.waitReady(ctx, ready); err != nil {
-		os.RemoveAll(dir)
+		res.Close()
 		return nil, err
 	}
-	return openChild(ctx, c, port, dir, false)
+	return openChild(ctx, c, port, res, false)
 }
 
 // I2PConf are the settings of an I2P profile.
@@ -156,7 +159,7 @@ func (l *i2pLink) DialContext(ctx context.Context, network, address string) (net
 }
 
 // OpenI2P starts i2pd as a client that carries nobody else's traffic.
-func OpenI2P(ctx context.Context, conf I2PConf, base string, logf Logf) (Link, error) {
+func OpenI2P(ctx context.Context, conf I2PConf, e Env) (Link, error) {
 	if conf.Outproxy != "" && !outproxyRe.MatchString(conf.Outproxy) {
 		return nil, fmt.Errorf("the outproxy must look like http://name.i2p")
 	}
@@ -172,8 +175,13 @@ func OpenI2P(ctx context.Context, conf I2PConf, base string, logf Logf) (Link, e
 	if err != nil {
 		return nil, err
 	}
-	dir, err := workDir(base, "i2p", "")
+	dir, err := workDir(e.Base, "i2p", "")
 	if err != nil {
+		return nil, err
+	}
+	res := resources{dir: dir}
+	if res.socks, err = e.relaySocks(); err != nil {
+		res.Close()
 		return nil, err
 	}
 	var b strings.Builder
@@ -184,9 +192,14 @@ func OpenI2P(ctx context.Context, conf I2PConf, base string, logf Logf) (Link, e
 	if conf.Outproxy != "" {
 		fmt.Fprintf(&b, "outproxy = %s\n", conf.Outproxy)
 	}
+	if res.socks != nil {
+		// Only its TCP transport can use a proxy.
+		p := "socks://" + res.socks.Addr()
+		fmt.Fprintf(&b, "[ntcp2]\nenabled = true\nproxy = %s\n[ssu2]\nenabled = false\n[reseed]\nproxy = %s\n", p, p)
+	}
 	cf, err := handOver(dir, "i2pd.conf", b.String())
 	if err != nil {
-		os.RemoveAll(dir)
+		res.Close()
 		return nil, err
 	}
 	args := []string{"--conf=" + cf, "--datadir=" + dir, "--tunconf=" + filepath.Join(dir, "none.conf")}
@@ -198,10 +211,10 @@ func OpenI2P(ctx context.Context, conf I2PConf, base string, logf Logf) (Link, e
 	}
 	c, err := startChild(bin, dir, args, childOpts{})
 	if err != nil {
-		os.RemoveAll(dir)
+		res.Close()
 		return nil, err
 	}
-	l, err := openChild(ctx, c, socks, dir, false)
+	l, err := openChild(ctx, c, socks, res, false)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +225,7 @@ func OpenI2P(ctx context.Context, conf I2PConf, base string, logf Logf) (Link, e
 			return nil, err
 		}
 	}
-	logf("i2p: started; the first pages can take several minutes while it finds peers")
+	e.Logf("i2p: started; the first pages can take several minutes while it finds peers")
 	return out, nil
 }
 
@@ -254,7 +267,7 @@ func (s SSHConf) Validate() error {
 
 // OpenSSH uses the system's own ssh, so agents, hardware keys and the user's
 // configuration work.
-func OpenSSH(ctx context.Context, s SSHConf, base string, logf Logf) (Link, error) {
+func OpenSSH(ctx context.Context, s SSHConf, e Env) (Link, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
@@ -266,8 +279,13 @@ func OpenSSH(ctx context.Context, s SSHConf, base string, logf Logf) (Link, erro
 	if err != nil {
 		return nil, err
 	}
-	dir, err := workDir(base, "ssh", s.RunAs)
+	dir, err := workDir(e.Base, "ssh", s.RunAs)
 	if err != nil {
+		return nil, err
+	}
+	res := resources{dir: dir}
+	if res.socks, err = e.relaySocks(); err != nil {
+		res.Close()
 		return nil, err
 	}
 	args := []string{"-N", "-D", "127.0.0.1:" + strconv.Itoa(port),
@@ -280,18 +298,26 @@ func OpenSSH(ctx context.Context, s SSHConf, base string, logf Logf) (Link, erro
 		// Copy the file so the unprivileged child can read it.
 		b, err := os.ReadFile(*p)
 		if err != nil {
-			os.RemoveAll(dir)
+			res.Close()
 			return nil, err
 		}
 		f, err := handOver(dir, strings.ToLower(opt), string(b))
 		if err != nil {
-			os.RemoveAll(dir)
+			res.Close()
 			return nil, err
 		}
 		args = append(args, "-o", opt+"="+f)
 		if opt == "IdentityFile" {
 			args = append(args, "-o", "IdentitiesOnly=yes")
 		}
+	}
+	if res.socks != nil {
+		pc, err := proxyCommand(res.socks.Addr())
+		if err != nil {
+			res.Close()
+			return nil, err
+		}
+		args = append(args, "-o", pc, "-o", "ProxyUseFdpass=no")
 	}
 	if s.Port != 0 {
 		args = append(args, "-p", strconv.Itoa(s.Port))
@@ -312,32 +338,52 @@ func OpenSSH(ctx context.Context, s SSHConf, base string, logf Logf) (Link, erro
 	}
 	c, err := startChild(bin, dir, append(args, "--", s.Host), childOpts{User: s.RunAs, Env: env})
 	if err != nil {
-		os.RemoveAll(dir)
+		res.Close()
 		return nil, err
 	}
-	return openChild(ctx, c, port, dir, false)
+	return openChild(ctx, c, port, res, false)
 }
 
 // hysteriaConf takes a user's Hysteria2 client config and leaves only a SOCKS
 // port as its local side.
-func hysteriaConf(body string, port int) (string, error) {
+func hysteriaConf(body string, port int) (conf, server string, err error) {
 	var m map[string]any
 	if err := yaml.Unmarshal([]byte(body), &m); err != nil {
-		return "", fmt.Errorf("the Hysteria config is not valid YAML")
+		return "", "", fmt.Errorf("the Hysteria config is not valid YAML")
 	}
-	if s, _ := m["server"].(string); s == "" {
-		return "", fmt.Errorf("the Hysteria config needs a server")
+	if server, _ = m["server"].(string); server == "" {
+		return "", "", fmt.Errorf("the Hysteria config needs a server")
 	}
 	for _, k := range []string{"http", "tcpForwarding", "udpForwarding", "tcpTProxy", "udpTProxy", "tcpRedirect", "tun"} {
 		delete(m, k)
 	}
 	m["socks5"] = map[string]any{"listen": fmt.Sprintf("127.0.0.1:%d", port)}
 	b, err := yaml.Marshal(m)
+	return string(b), server, err
+}
+
+// hysteriaVia points a config at a local relay. The certificate is still
+// checked against the real server's name.
+func hysteriaVia(conf, relay, host string) (string, error) {
+	var m map[string]any
+	if err := yaml.Unmarshal([]byte(conf), &m); err != nil {
+		return "", err
+	}
+	m["server"] = relay
+	tls, _ := m["tls"].(map[string]any)
+	if tls == nil {
+		tls = map[string]any{}
+	}
+	if s, _ := tls["sni"].(string); s == "" {
+		tls["sni"] = host
+	}
+	m["tls"] = tls
+	b, err := yaml.Marshal(m)
 	return string(b), err
 }
 
 // OpenHysteria starts the Hysteria2 client.
-func OpenHysteria(ctx context.Context, body, base string, logf Logf) (Link, error) {
+func OpenHysteria(ctx context.Context, body string, e Env) (Link, error) {
 	bin, err := findProgram("hysteria", "hysteria2")
 	if err != nil {
 		return nil, err
@@ -346,25 +392,39 @@ func OpenHysteria(ctx context.Context, body, base string, logf Logf) (Link, erro
 	if err != nil {
 		return nil, err
 	}
-	conf, err := hysteriaConf(body, port)
+	conf, server, err := hysteriaConf(body, port)
 	if err != nil {
 		return nil, err
 	}
-	dir, err := workDir(base, "hysteria", "")
+	dir, err := workDir(e.Base, "hysteria", "")
 	if err != nil {
 		return nil, err
+	}
+	res := resources{dir: dir}
+	if dial := e.via(); dial != nil {
+		host, p, err := firstPort(server)
+		if err == nil {
+			res.udp, err = relayDatagrams(net.JoinHostPort(host, p), dial)
+		}
+		if err == nil {
+			conf, err = hysteriaVia(conf, res.udp.addr(), host)
+		}
+		if err != nil {
+			res.Close()
+			return nil, err
+		}
 	}
 	f, err := handOver(dir, "client.yaml", conf)
 	if err != nil {
-		os.RemoveAll(dir)
+		res.Close()
 		return nil, err
 	}
 	c, err := startChild(bin, dir, []string{"client", "-c", f, "--disable-update-check"}, childOpts{})
 	if err != nil {
-		os.RemoveAll(dir)
+		res.Close()
 		return nil, err
 	}
-	return openChild(ctx, c, port, dir, true)
+	return openChild(ctx, c, port, res, true)
 }
 
 func homeOf(name string) string {

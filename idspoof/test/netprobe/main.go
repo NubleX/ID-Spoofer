@@ -17,7 +17,7 @@ import (
 
 func main() {
 	if len(os.Args) < 3 {
-		fmt.Fprintln(os.Stderr, "usage: netprobe http|dns ADDR | get URL [SOCKS] | lookup SERVER NAME | wait ADDR TIMEOUT")
+		fmt.Fprintln(os.Stderr, "usage: netprobe http|dns ADDR | get URL [SOCKS] | lookup SERVER NAME [IFACE] | echo ADDR | ping-udp ADDR | dial ADDR | wait ADDR TIMEOUT")
 		os.Exit(2)
 	}
 	if err := run(os.Args[1], os.Args[2:]); err != nil {
@@ -50,7 +50,47 @@ func run(verb string, a []string) error {
 		_, err = io.Copy(os.Stdout, resp.Body)
 		return err
 	case "lookup":
-		return lookup(a[0], a[1])
+		iface := ""
+		if len(a) > 2 {
+			iface = a[2]
+		}
+		return lookup(a[0], a[1], iface)
+	case "echo": // UDP: answers with the caller's address
+		pc, err := net.ListenPacket("udp", a[0])
+		if err != nil {
+			return err
+		}
+		buf := make([]byte, 1500)
+		for {
+			_, from, err := pc.ReadFrom(buf)
+			if err != nil {
+				return err
+			}
+			host, _, _ := net.SplitHostPort(from.String())
+			fmt.Println("datagram from", host)
+			pc.WriteTo([]byte(host), from)
+		}
+	case "ping-udp":
+		c, err := net.Dial("udp", a[0])
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		c.Write([]byte("hi"))
+		c.SetReadDeadline(time.Now().Add(3 * time.Second))
+		buf := make([]byte, 100)
+		n, err := c.Read(buf)
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(buf[:n]))
+		return nil
+	case "dial":
+		c, err := net.DialTimeout("tcp", a[0], 5*time.Second)
+		if err != nil {
+			return err
+		}
+		return c.Close()
 	case "wait":
 		d, err := time.ParseDuration(a[1])
 		if err != nil {
@@ -137,8 +177,14 @@ func answer(q []byte, from net.Addr, proto string) []byte {
 	return r
 }
 
-func lookup(server, name string) error {
-	c, err := net.DialTimeout("udp", server, 2*time.Second)
+// lookup asks for an A record. With iface the query is tied to that interface
+// the way systemd-resolved does it.
+func lookup(server, name, iface string) error {
+	d := net.Dialer{Timeout: 2 * time.Second}
+	if iface != "" {
+		d.Control = onInterface(iface)
+	}
+	c, err := d.Dial("udp", server)
 	if err != nil {
 		return err
 	}

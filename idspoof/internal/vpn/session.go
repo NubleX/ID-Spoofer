@@ -141,7 +141,15 @@ func RunHelper(ctx context.Context, dir string, in io.Reader, out io.WriteCloser
 	logf := func(f string, a ...any) {
 		fmt.Fprintf(logw, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(f, a...))
 	}
-	r, err := NewRunner(job, Env{Base: dir, Logf: logf})
+	env := Env{Base: dir, Logf: logf}
+	if job.Mode == ModeFull {
+		var err error
+		if env.Out, err = bypass(); err != nil {
+			say(err)
+			return err
+		}
+	}
+	r, err := NewRunner(job, env)
 	if err != nil {
 		say(err)
 		return err

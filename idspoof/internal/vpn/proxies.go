@@ -103,7 +103,7 @@ func ssURL(body string) (string, error) {
 }
 
 func (l *proxyLink) connect(ctx context.Context) (net.Conn, error) {
-	return l.out.dialer().DialContext(ctx, "tcp", l.url.Host)
+	return l.out.Dial(ctx, "tcp", l.url.Host)
 }
 
 func (l *proxyLink) UDP() bool { return l.udp }
@@ -229,7 +229,7 @@ func (l *proxyLink) dialUDP(ctx context.Context, to socks5.Addr) (net.Conn, erro
 	}
 	lc := net.ListenConfig{Control: l.out.Control}
 	if l.url.Scheme == "ss" {
-		srv, err := net.DefaultResolver.LookupNetIP(ctx, "ip", l.url.Hostname())
+		srv, err := l.out.lookup(ctx, l.url.Hostname())
 		if err != nil {
 			return nil, err
 		}

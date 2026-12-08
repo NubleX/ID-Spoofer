@@ -51,7 +51,7 @@ jobs:
         with:
           go-version-file: idspoof/go.mod
           cache-dependency-path: idspoof/go.sum
-      - run: sudo apt-get install -y -q nftables iptables iproute2 openssh-server openssh-client
+      - run: sudo apt-get update -q && sudo apt-get install -y -q nftables iptables iproute2 openssh-server openssh-client
       - run: sudo env "PATH=$PATH" test/netns.sh
 
   live:
@@ -71,18 +71,43 @@ jobs:
         with:
           go-version-file: idspoof/go.mod
           cache-dependency-path: idspoof/go.sum
-      - run: sudo apt-get install -y -q tor i2pd curl && sudo systemctl stop tor i2pd || true
-      - run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/idspoof" ./cmd/idspoof
-      - name: Tor
+      - run: sudo apt-get update -q && sudo apt-get install -y -q tor i2pd nftables iproute2 curl python3
+      - run: sudo systemctl stop tor i2pd || true
+      - run: sudo env "PATH=$PATH" test/live.sh
+
+  full:
+    # Full mode changes routes and DNS, so it must be tried on the real
+    # systems. Tor is the only exit that needs no second machine.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: idspoof
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: idspoof/go.mod
+          cache-dependency-path: idspoof/go.sum
+      - run: mkdir bin && CGO_ENABLED=0 go build -o bin/ ./cmd/idspoof
+      - if: runner.os == 'macOS'
+        run: brew install --quiet tor && sudo env "PATH=$PATH" test/full-os.sh bin/idspoof
+      - if: runner.os == 'Windows'
         run: |
-          "$RUNNER_TEMP/idspoof" vpn up tor --mode proxy
-          curl -sS --max-time 60 --retry 3 --retry-all-errors -x socks5h://127.0.0.1:11080 https://check.torproject.org/api/ip | tee /dev/stderr | grep '"IsTor":true'
-          "$RUNNER_TEMP/idspoof" vpn down
-      - name: I2P
-        run: |
-          "$RUNNER_TEMP/idspoof" vpn up i2p --mode proxy
-          for n in $(seq 20); do
-            if curl -sS --max-time 40 -o /dev/null -w '%{http_code}\n' -x socks5h://127.0.0.1:11080 http://i2p-projekt.i2p/ | tee /dev/stderr | grep 200; then exit 0; fi
-            sleep 15
-          done
-          exit 1
+          curl -sSfLo wintun.zip https://www.wintun.net/builds/wintun-0.14.1.zip
+          curl -sSfLo tor.tgz https://archive.torproject.org/tor-package-archive/torbrowser/16.0.4/tor-expert-bundle-windows-x86_64-16.0.4.tar.gz
+          sha256sum -c - <<'SUMS'
+          07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51  wintun.zip
+          a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9  tor.tgz
+          SUMS
+          unzip -jo wintun.zip wintun/bin/amd64/wintun.dll -d bin
+          mkdir torbundle && tar -xzf tor.tgz -C torbundle
+          PATH="$PWD/torbundle/tor:$PATH" test/full-os.sh bin/idspoof.exe

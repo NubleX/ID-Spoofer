@@ -81,7 +81,10 @@ func echoUDP(t *testing.T) string {
 
 // A browser on the SOCKS port reaches a web server through the WireGuard
 // client and the exit, with a body large enough to need many packets.
-func TestWireGuardThroughSocks(t *testing.T) {
+func TestWireGuardThroughSocks(t *testing.T) { echoThroughExit(t, Outbound{}) }
+
+func echoThroughExit(t *testing.T, out Outbound) {
+	t.Helper()
 	_, conf := testExit(t, true)
 	if len(conf.Ignored) != 1 || conf.Ignored[0] != "PostUp" {
 		t.Errorf("Ignored = %v, want PostUp", conf.Ignored)
@@ -92,7 +95,7 @@ func TestWireGuardThroughSocks(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	link, err := DialWG(ctx, conf, Outbound{}, t.Logf)
+	link, err := DialWG(ctx, conf, out, t.Logf)
 	if err != nil {
 		t.Fatal(err)
 	}
