@@ -20,16 +20,14 @@ diagnose() {
 	echo "--- session log"; cat "$STATE/vpn.log"
 	case "$(uname -s)" in
 	Darwin)
-		gw="$(netstat -rn -f inet | awk '$1=="default" {for(i=3;i<=NF;i++) if ($i ~ /^en/) {print $2; exit}}')"
-		look() { echo "--- $1"; netstat -rn -f inet | grep -E '^(default|0/1|128.0/1|192.168.64.1 )'; curl -sS --max-time 5 --interface en0 -o /dev/null -w 'direct over en0: %{http_code}\n' http://1.1.1.1/; }
-		look "as it is"
-		echo "--- ARP on the wire"; tail -40 "$STATE/arp.log"
-		arp -n -d "$gw" ifscope en0; arp -n -d "$gw"; sleep 2; look "router's entry deleted"
-		tail -8 "$STATE/arp.log"
-		printf 'remove State:/Network/Service/idspoof/IPv4\nquit\n' | scutil; sleep 22; look "without our primary service"
-		route -q -n delete -inet 0.0.0.0/1 -interface utun4; route -q -n delete -inet 128.0.0.0/1 -interface utun4; sleep 22; look "without our routes"
-		tail -20 "$STATE/arp.log"
-		sysctl net.link.ether.inet | grep -E 'maxtries|llreach|prune|max_age|host_down'
+		cat "$STATE/wire.err"
+		echo "--- packets per second: time, out, in, out with a foreign sender"
+		awk -v own="$own" '{t=substr($2,1,8); if(!(t in seen)){seen[t]=1; order[++n]=t}
+			if ($3=="IP") { if (index($4, own ".")==1) o[t]++; else if (index($6, own)==1) i[t]++; else if ($6 !~ /^(224|239|255)/) f[t]++ } }
+			END {for(k=1;k<=n;k++){t=order[k]; print t, o[t]+0, i[t]+0, f[t]+0}}' "$STATE/wire.log" | tail -150
+		echo "--- packets with a foreign sender"
+		grep ' IP ' "$STATE/wire.log" | grep -v -F "$own" | head -40
+		echo "--- anything that is not IPv4"; grep -v ' IP ' "$STATE/wire.log" | cut -c1-150 | head -40
 		ifconfig | grep -A4 utun; netstat -rn -f inet | head -30; scutil --dns | head -30; scutil --nwi ;;
 	*)
 		curl --version | head -2
@@ -55,19 +53,12 @@ die() { echo "FAIL: $*"; diagnose; vpn down; exit 1; }
 GUARD=$!
 
 if [[ "$(uname -s)" == Darwin ]]; then
-	# GitHub's macOS hosts often do not answer when the virtual machine asks for
-	# the router's hardware address, with or without a VPN. Show that, then pin
-	# the address so that this test is about idspoof.
-	read -r gw card < <(route -n get default | awk '/gateway:/{g=$2} /interface:/{print g, $2}')
-	mac="$(arp -n "$gw" | awk '{print $4}')"
-	tcpdump -elni "$card" arp >"$STATE/arp.log" 2>&1 &
+	# The link to the router sometimes goes silent while the tunnel is up.
+	card="$(route -n get default | awk '/interface:/{print $2}')"
+	own="$(ipconfig getifaddr "$card")"
+	tcpdump -ttttlni "$card" -s 100 >"$STATE/wire.log" 2>"$STATE/wire.err" &
 	trap 'kill $(jobs -p) 2>/dev/null' EXIT
 	sleep 2
-	for _ in 1 2 3 4 5 6; do arp -n -d "$gw" >/dev/null; curl -s --max-time 4 -o /dev/null http://1.1.1.1/; sleep 1; done
-	echo "router asked $(grep -c Request "$STATE/arp.log") times without a VPN, $(grep -c Reply "$STATE/arp.log") answers"
-	arp -n -d "$gw" >/dev/null
-	arp -s "$gw" "$mac" ifscope "$card" || arp -s "$gw" "$mac"
-	arp -an | grep "($gw)"
 fi
 
 echo "== before"
