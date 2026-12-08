@@ -176,6 +176,10 @@ nfpms:
       postinstall: idspoof/packaging/scripts/postinstall.sh
       preremove: idspoof/packaging/scripts/preremove.sh
 
+# Test builds sort between the last release and the next one.
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
 checksum:
   name_template: "checksums.txt"
 

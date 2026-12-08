@@ -113,6 +113,16 @@ jobs:
           sudo idspoof status --json >/dev/null
           sudo apt-get purge -y idspoof
           if command -v idspoof; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.zip
+            dist/*.tar.gz
+            dist/checksums.txt
+          retention-days: 14
 
   full:
     # Full mode changes routes and DNS, so it must be tried on the real

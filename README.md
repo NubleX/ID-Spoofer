@@ -363,10 +363,9 @@ internal/
   platform/           Platform abstraction + privilege checks
   ui/                 Banner, colors, confirm prompt, progress
   sysinfo/            Fake hardware profile generation (display-only)
-legacy/               Original Bash scripts preserved for reference
 ```
 
-The original Bash toolkit is preserved in `legacy/` and in the `master` branch history.
+The original Bash toolkit is in the git history.
 
 ## Roadmap
 
