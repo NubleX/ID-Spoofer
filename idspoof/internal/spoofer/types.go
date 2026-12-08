@@ -31,6 +31,7 @@ type Options struct {
 	Quiet       bool
 	// SkipTunnel makes Restore leave a running tunnel alone (scoped restore).
 	SkipTunnel bool
+	NoDaemon   bool // netident: don't start the rewriter daemon; an external manager owns the queue
 }
 
 // AllOps returns an Options that enables every operation (except tunnel).
