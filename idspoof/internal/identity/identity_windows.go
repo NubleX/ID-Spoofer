@@ -3,12 +3,13 @@ package identity
 import (
 	"fmt"
 	"os"
-	"os/exec"
-	"strings"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+var setComputerName = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetComputerNameExW")
 
 // Current returns the name the machine has.
 func Current() string {
@@ -18,10 +19,15 @@ func Current() string {
 
 // SetName records the new name. Windows uses it after the next restart.
 func SetName(name string) error {
-	// name has been checked: letters, digits and dashes only.
-	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", "Rename-Computer -NewName '"+name+"' -Force -ErrorAction Stop -WarningAction SilentlyContinue").CombinedOutput()
+	// Rename-Computer refuses the name in use, so it cannot take back a change
+	// that still waits for a restart.
+	n, err := windows.UTF16PtrFromString(name)
 	if err != nil {
-		return fmt.Errorf("renaming the computer: %s", strings.TrimSpace(string(out)))
+		return err
+	}
+	ok, _, err := setComputerName.Call(windows.ComputerNamePhysicalDnsHostname, uintptr(unsafe.Pointer(n)))
+	if ok == 0 {
+		return fmt.Errorf("renaming the computer: %w", err)
 	}
 	return ErrNextBoot
 }

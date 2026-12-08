@@ -8,7 +8,10 @@
 | `idspoof.desktop` | `<prefix>/share/applications/` | Application menu entry (opens the TUI in a terminal via sudo) |
 | `icons/idspoof-{48,256}.png` | `<prefix>/share/icons/hicolor/*/apps/idspoof.png` | Menu icon |
 | `install.sh` | tarball root | Installer / uninstaller for non-deb systems |
-| `scripts/postinstall.sh`, `scripts/preremove.sh` | package scripts | Enable the unit on install, stop it on removal |
+| `scripts/postinstall.sh`, `scripts/preremove.sh` | package scripts | Enable the unit on install without starting it, stop it on removal |
+| `sysusers/idspoof.conf` | `/usr/lib/sysusers.d/` | The unprivileged account `_idspoof` for Tor, I2P and other helpers |
+| `apt/99idspoof` | `/etc/apt/apt.conf.d/` (deb) | After each package operation: warn if another identity changer came back |
+| `wintun.sh` | - | Fetches `wintun.dll` for the Windows zips and checks its SHA-256 |
 | `tun2socks.example.yaml`, `networkmanager/99-mullvad-ufw` | `share/doc/idspoof/examples/` | Examples |
 
 Releases are built by GoReleaser from a `v*` tag (`.goreleaser.yaml`): tarballs
@@ -22,8 +25,11 @@ boot profile's identity (MAC, persona) is applied, which releases
 `network-pre.target`, so NetworkManager's first DHCP request already carries the
 spoofed identity. The tunnel starts afterwards and is restarted if it dies.
 
-- Boot profile: `/etc/idspoof/boot.yaml`, written from the TUI (`B`).
-  Fields: `mac`, `persona`, `sysinfo`, `tunnel`, `profile`, `mode`.
+- Without a boot profile it gives the machine a new host name, MAC addresses and
+  a Windows persona at every start.
+- Boot profile: `/etc/idspoof/boot.yaml`, written by `idspoof boot` and the TUI (`B`).
+  Fields: `enabled`, `hostname`, `mac`, `persona`, `sysinfo`, `tunnel`, `profile`,
+  `mode`, `kill_switch`.
 - Tunnel profiles live in `<state-dir>/profiles` (default `/var/log/idspoof/profiles`).
 - Logs: `journalctl -u idspoof`.
 - Recovery: add `idspoof.disable=1` to the kernel command line; the daemon then

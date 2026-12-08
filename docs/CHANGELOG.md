@@ -5,6 +5,44 @@ All notable changes to the ID-Spoofer project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.9] - Unreleased
+
+### Added
+
+- **VPN client** (`idspoof vpn`) for Linux, macOS and Windows: WireGuard (built in), Tor, I2P, SSH, Shadowsocks, SOCKS5, HTTP, Hysteria2 and Tor over VPN, with `import`, `list`, `check` and failover between profiles. First part of #31
+- **Full mode** - all traffic through one device. DNS is encrypted and goes through the tunnel, IPv6 is blocked when the tunnel has none, `/etc/resolv.conf` is never edited, and a helper puts routes and DNS back if the program crashes
+- **Proxy mode** - a local SOCKS5 port that needs no root
+- **Tor and I2P next to a connection** (`--with tor,i2p`) - `.onion` and `.i2p` names go there, everything else to the chosen exit
+- **Own exits** (`idspoof exit`) - `exit deploy user@host` turns another machine into a WireGuard exit over SSH, without root there. There is a build for Android (Termux), not tested on a phone yet
+- **Persona through the VPN** - TCP packets inside WireGuard carry the persona on all three systems. `exit deploy --kernel` passes them on unchanged
+- **Kill switch** (`--kill-switch`) - off by default, goes away after 30 seconds unless confirmed
+- **New identity at every boot** - host name, MAC, DHCP name and persona that belong together, set before the network starts. On by default on Linux, `idspoof boot on` on macOS and Windows
+- **`idspoof takeover`** (Linux) - finds other components that set the MAC, host name or TCP fingerprint, backs them up and switches them off; `--undo` puts them back. An APT hook warns when an update brings one back, and `macchanger` is held
+- **`idspoof status --json`** - current identity and who set it, tunnel, owned firewall rules, packet queue, competing components
+- All of it in the TUI: kill switch, side networks, failover and exit form on the Tunnel tab, takeover on the Status tab
+- Tests on Linux, macOS and Windows for every push, network tests in virtual machines (`make test-integration`, `make test-boot`)
+
+### Changed
+
+- **Installing the Linux package gives the machine a new identity from the next start on.** Switch it off with `sudo idspoof boot off`
+- Installing or updating no longer starts or restarts the service in a running session
+- MAC addresses are set through NetworkManager where it runs, so the two no longer fight over it
+- `apply --tunnel` uses the new VPN client, and the session survives the command that started it
+- Windows archives contain WireGuard's signed `wintun.dll`
+
+### Removed
+
+- **VPN over Tor** - could not work: WireGuard needs UDP and Tor carries only TCP
+- **LWO** - needs a modified WireGuard server that only Mullvad runs
+
+### Fixed
+
+- The DHCP host name of a persona was written with a key NetworkManager does not know, so the real host name was sent
+- WireGuard failed without `resolvconf` or with IPv6 switched off; Tor, Hysteria and Shadowsocks looped or used the wrong port in transparent mode
+- `restore` stops a tunnel that another command started, also after a failover
+- Packet rewriter fixes that were merged into `dev.2.0.6` only (#25)
+- The Mullvad ufw dispatcher example (`packaging/networkmanager/99-mullvad-ufw`)
+
 ## [2.0.8] - 2026-11-06
 
 ### Added

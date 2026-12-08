@@ -1,10 +1,10 @@
 <div align="center">
   <img src="assets/images/logo.png" alt="ID-Spoofer Logo" width="400"/>
 
-# ID-Spoofer v2.0.8
+# ID-Spoofer v2.0.9
 
 ![License](https://img.shields.io/badge/license-GPL%20v3-blue.svg)
-![Version](https://img.shields.io/badge/version-2.0.8-green.svg)
+![Version](https://img.shields.io/badge/version-2.0.9-green.svg)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey.svg)
 ![Language](https://img.shields.io/badge/language-Go-00ADD8.svg)
 ![Status](https://img.shields.io/badge/status-active-brightgreen.svg)
@@ -12,14 +12,27 @@
 
 </div>
 
-A cross-platform identity spoofing toolkit for penetration testing and security assessments. Written in Go, ID-Spoofer randomizes MAC addresses and projects a convincing OS network persona (Windows, macOS, or iOS) at the wire level — without touching the system hostname or breaking internal configuration. Optional protocol encapsulation routes traffic through Tor, WireGuard, I2P, Shadowsocks, QUIC tunnels, an embedded tun2socks pivot for raw-socket tools, or layered combinations.
+ID-Spoofer gives your machine another identity on the network and sends its traffic out through a connection you choose. It sets the host name, MAC addresses and the TCP/IP behaviour of Windows, macOS, Linux, iOS or Android, and it is a VPN client: WireGuard, Tor, I2P, SSH, Shadowsocks and other proxies, or your own server as the exit. One Go program for Linux, macOS and Windows, with a terminal interface and a command line. Made for penetration testing and security assessments.
+
+## Quick start
+
+```bash
+sudo idspoof menu                     # everything, in a terminal interface
+
+sudo idspoof vpn up tor               # all traffic through Tor (needs tor)
+sudo idspoof vpn import home.conf     # or a WireGuard config from any provider
+sudo idspoof vpn up home
+sudo idspoof vpn down
+
+sudo idspoof exit deploy me@server    # or turn a server of yours into the exit
+```
 
 ## Demo
 
 <div align="center">
   <img src="assets/images/idspoof_final.gif" width="800" alt="ID-Spoofer interactive TUI demo"/>
   <br/>
-  <sub><b>ID-Spoofer</b> — Multi-OS TCP/IP identity projection + protocol encapsulation, wire-level, zero hostname changes &nbsp;·&nbsp; <a href="https://www.idarti.com">idarti.com</a></sub>
+  <sub><b>ID-Spoofer</b> — Multi-OS TCP/IP identity projection + protocol encapsulation &nbsp;·&nbsp; <a href="https://www.idarti.com">idarti.com</a></sub>
 </div>
 
 ## Screenshots
@@ -49,7 +62,7 @@ A cross-platform identity spoofing toolkit for penetration testing and security 
 
 ## How it works
 
-The key design principle: **your system hostname is never modified**. Instead, ID-Spoofer manipulates the network stack so that passive observers (p0f, Nmap, Wireshark) see a different operating system.
+ID-Spoofer manipulates the network stack so that passive observers (p0f, Nmap, Wireshark) see a different operating system. `apply` leaves the host name of a running session alone; a new one is set only at boot, before anyone logs in. Nothing of it is written to the real `/etc/hostname`.
 
 ### Network personas
 
@@ -84,41 +97,98 @@ The NFQUEUE rewriter is pure Go with no CGo and no external C libraries. It buil
 - iOS: `*:64:0:*:65535,16:mss,nop,ws,nop,nop,ts,sok,eol+1:df,id+:0`
 - Android: `*:64:0:*:65535,8:mss,sackOK,ts,nop,ws:df,id+:0`
 
-### Protocol encapsulation
+## VPN
 
-Optional tunnel support routes all traffic through an encrypted protocol. Each tunnel wraps an existing system binary — ID-Spoofer manages lifecycle and iptables rules.
+### Ways to connect
 
-| Tunnel | Binary Required | Transparent Mode | SOCKS Mode | Notes |
-|--------|----------------|------------------|------------|-------|
-| **Tor** | `tor` | iptables redirect to TransPort 9040 | SOCKS5 on 127.0.0.1:9050 | Anonymity network, multi-hop onion routing |
-| **WireGuard** | `wg-quick` | Default route via wg0 | N/A | Fast kernel-level VPN |
-| **I2P** | `i2pd` | HTTP/HTTPS via outproxy | SOCKS5 on :4447, HTTP on :4444 | Garlic routing, hidden services |
-| **Shadowsocks** | `sslocal` or `ss-local` | iptables redirect to redir :1081 | SOCKS5 on 127.0.0.1:1080 | AEAD proxy, censorship evasion |
-| **QUIC** | `hysteria` | iptables redirect via tproxy | SOCKS5 on 127.0.0.1:1080 | Hysteria2 UDP tunnel, anti-DPI |
-| **LWO** | `wg-quick` + `obfs4proxy` | Default route via wg-obfs0 | N/A | WireGuard with obfuscation headers |
-| **Tor over VPN** | `tor` + `wg-quick` | VPN first → Tor through it | — | ISP sees VPN, VPN sees Tor entry |
-| **VPN over Tor** | `tor` + `wg-quick` | Tor first → VPN through Tor | — | ISP sees Tor, VPN never knows real IP |
+| Type | Needs | Carries | Good to know |
+|---|---|---|---|
+| **WireGuard** | a `.conf` from a provider, or your own exit | TCP, UDP | Built in, no `wg-quick`. Commands in the file (`PostUp`) are never run |
+| **Tor** | `tor` | TCP | Free, no account. Slow, and some sites block it |
+| **SSH** | `ssh` and a server you can log in to | TCP | Works where UDP is blocked. Unknown host keys are refused |
+| **I2P** | `i2pd` | TCP | For `.i2p` sites. The normal web only through a volunteer outproxy |
+| **Shadowsocks** | a server | TCP, UDP | Built in |
+| **SOCKS5, HTTP** | a proxy | TCP, and UDP where the proxy allows it | Built in |
+| **Hysteria2** | `hysteria` and a server | TCP, UDP | QUIC, for bad lines |
+| **Tor over VPN** | `tor` and a WireGuard `.conf` | TCP | Your provider sees the VPN, the VPN sees Tor |
 
-Tunnels run in two modes:
-- **Transparent** (default): all system traffic is automatically redirected through the tunnel via iptables
-- **SOCKS**: a local SOCKS5 proxy is exposed; configure applications manually
+`vpn up a b` uses the first profile that works and moves on when it fails; `vpn up auto` does that with all saved profiles.
+
+Two modes:
+
+- **full** (default as root): all traffic of the machine. DNS goes encrypted through the tunnel (Quad9 unless you pass `--dns`), IPv6 is blocked when the tunnel has none, and `/etc/resolv.conf` is never edited. A reboot undoes everything.
+- **proxy** (default without root): a SOCKS5 port on `127.0.0.1:11080` for the programs you point at it. Nothing else changes.
+
+`--with tor,i2p` runs both next to the connection: `.onion` goes to Tor, `.i2p` to I2P, the rest to the exit you picked.
+
+### Your own exit
+
+```bash
+idspoof exit deploy me@server              # a Linux server
+idspoof exit deploy -p 8022 phone \
+  --binary ./idspoof-android               # a phone with Termux and sshd
+idspoof exit remove me@server
+```
+
+`deploy` copies the program over SSH, starts it and saves a WireGuard profile plus an SSH fallback. It needs no root on the other machine; open its UDP port (51820) in the firewall. A phone on the same Wi-Fi has the same public address as your laptop, so it only helps on another network. The Termux exit is **not tested on a real phone yet**.
+
+### Kill switch
+
+`--kill-switch` blocks everything that does not use the tunnel, except the local network, even when the VPN crashes. It goes away after 30 seconds unless you confirm it.
+
+- macOS: programs running as root are not blocked.
+- Windows: the block ends if ID-Spoofer itself crashes.
+
+### Persona through the VPN
+
+Websites see your persona only if the exit passes packets on unchanged: ordinary WireGuard servers, or your own with `exit deploy --kernel` (Linux and root). Through Tor, I2P, SSH, a proxy or a rootless exit they see the exit's fingerprint.
+
+## What works where
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| VPN, proxy and full mode | yes | yes | yes |
+| Kill switch | yes | yes, not for root's programs | yes, until a crash |
+| Exit (`exit run`) | yes | yes | yes |
+| `exit deploy --kernel` | yes | no | no |
+| New identity at every boot | on by default | opt-in | opt-in, the name counts after one more restart |
+| MAC address | yes | depends on the hardware | depends on the driver |
+| TCP/IP persona without VPN | complete | TTL only | TTL and timestamps |
+| `takeover` | yes | not needed | not needed |
+| tun2socks pivot | yes | yes | no |
+
+Linux is tested in virtual machines, including reboots. macOS and Windows are tested on GitHub's machines, which have no Wi-Fi: changing a Wi-Fi MAC there is untested.
+
+## New identity at every boot
+
+On Linux the service sets a new host name, MAC addresses, DHCP name and persona at every start, before the network comes up. They all belong together, for example `DESKTOP-4K2M9QX` with a Windows fingerprint. Installing the package changes nothing until the next start.
+
+```bash
+sudo idspoof boot                   # what happens at the next start
+sudo idspoof boot on --persona macos
+sudo idspoof boot off               # and restart: the machine is itself again
+```
+
+The old name stays in `/etc/hosts`, so `sudo` and local services keep working. If a start ever goes wrong, add `idspoof.disable=1` to the kernel command line in the boot menu. Settings are in `/etc/idspoof/boot.yaml`; a tunnel and the kill switch can be part of them (`B` in the interface).
+
+## One owner for your identity (Linux)
+
+Old scripts, `macspoof.service`, `macchanger` hooks, sysctl files and NetworkManager's own random MAC can all fight over the same settings.
+
+```bash
+sudo idspoof takeover --check       # who else sets the MAC, name or fingerprint
+sudo idspoof takeover               # back them up and switch them off
+sudo idspoof takeover --undo        # put everything back
+```
+
+`macchanger` is held, so an update does not bring its hook back, and after every `apt` run ID-Spoofer warns if something returned.
 
 ## Requirements
 
-- Linux (Phases 5–6 will add macOS and Windows support)
-- Root privileges
-- `iproute2` — interface management
-- `iptables` — packet mangling rules
-- NetworkManager or dhclient — DHCP hostname injection
-- Optional: `avahi-daemon` (stopped during Windows persona)
-
-**For tunnels** (install only what you need):
-- `tor` — Tor anonymity network
-- `wg-quick` — WireGuard VPN
-- `i2pd` — I2P garlic routing
-- `sslocal` or `ss-local` — Shadowsocks proxy
-- `hysteria` — QUIC tunnel (Hysteria2)
-- `obfs4proxy` — LWO obfuscation layer
+- Root or administrator rights. Proxy mode, `vpn` profiles and exits also work without.
+- Linux: `iproute2`, `iptables`, `nftables` (full mode and kill switch). NetworkManager is supported, not required.
+- Windows: `wintun.dll` next to `idspoof.exe`. It is in the zip.
+- `tor`, `i2pd`, `ssh` or `hysteria` only for the connection types that use them.
 
 ## Installation
 
@@ -134,8 +204,8 @@ sudo apt install ./idspoof_*_linux_amd64.deb
 This installs the binary, the **boot daemon** (a systemd service that starts
 before the network, like the Mullvad daemon), an **ID-Spoofer entry in the
 application menu** with its icon, and an example config directory. Open it from
-the menu, or run `sudo idspoof menu`. Press **B** in the TUI to choose what
-starts at boot. An `.rpm` is published as well.
+the menu, or run `sudo idspoof menu`. From the next start on the machine gets a
+new identity; `sudo idspoof boot off` switches that off. An `.rpm` is published as well.
 
 ### Other Linux, from the tarball
 
@@ -150,9 +220,9 @@ adds the menu entry and icon. Check downloads against `checksums.txt`.
 
 ### macOS and Windows
 
-Download the archive for your platform from Releases and run the binary
-(`sudo ./idspoof menu` / an elevated terminal). The boot daemon and menu entry
-are Linux only for now.
+Download the archive for your platform from Releases and run the program
+(`sudo ./idspoof menu`, or an elevated terminal on Windows). Keep `wintun.dll` in
+the same folder as `idspoof.exe`. `idspoof boot on` registers the service.
 
 ### Build from source
 
@@ -166,19 +236,7 @@ sudo make install # binary + boot daemon + menu entry + icon
 Go 1.26+ required (the exact version is in `idspoof/go.mod`). Install Go from
 <https://go.dev/dl/>.
 
-### The boot daemon
-
-`idspoof daemon` runs as root from `idspoof.service`. With no boot profile it
-idles. Press **B** in the TUI to save the current selection (MAC, persona,
-tunnel profile) as the boot profile, or write `/etc/idspoof/boot.yaml`. At boot
-the daemon applies the identity before `network-pre.target` (so the first DHCP
-request already carries it), starts and supervises the tunnel, and restores
-everything when stopped. If a boot profile ever breaks your network, add
-`idspoof.disable=1` to the kernel command line in the boot loader.
-
 ## Usage
-
-All commands require root.
 
 ```bash
 # Full identity spoof: MAC + Windows network persona + sysinfo
@@ -195,20 +253,16 @@ sudo idspoof apply --mac-only
 # Network persona only (TCP/IP + DHCP + NFQUEUE)
 sudo idspoof apply --netident-only
 
-# Add a tunnel (transparent mode by default)
+# Identity and VPN in one step
 sudo idspoof apply --tunnel tor
 sudo idspoof apply --tunnel wireguard --tunnel-config /etc/wireguard/wg0.conf
-sudo idspoof apply --tunnel shadowsocks --tunnel-config ~/ss.json --tunnel-mode socks
-
-# Layered tunnels
-sudo idspoof apply --tunnel tor-over-vpn --tunnel-config /etc/wireguard/wg0.conf
-sudo idspoof apply --tunnel vpn-over-tor --tunnel-config /etc/wireguard/wg0.conf
 
 # Preview changes without applying
 sudo idspoof apply --dry-run
 
-# Show current state vs saved originals
+# Show current state, who set it, and the rules ID-Spoofer owns
 sudo idspoof status
+sudo idspoof status --json
 
 # Roll back everything (persona + MAC + tunnel)
 sudo idspoof restore
@@ -230,8 +284,8 @@ sudo idspoof serve --persona macos --netident --owner obscura
 # Interactive TUI (everything below is also available here)
 sudo idspoof menu
 
-# Boot daemon (installed by the .deb / install.sh; the TUI's B key configures it)
-systemctl status idspoof
+# What the service did at this start
+journalctl -u idspoof -b
 
 # Version info
 idspoof version
@@ -244,17 +298,20 @@ idspoof version
 | `1`-`5`, `Tab` | Dashboard, Identity, Tunnel, Traffic, Status |
 | `A` | Apply the selection (shows a preview first; a 30 s auto-revert guard follows) |
 | `R` | Restore: everything, MAC only, persona only, or the tunnel only |
-| `B` | Boot profile: save the selection as what starts at boot, restart the service |
+| `B` | New identity at every start: save the selection, host name yes or no, switch off |
 | `L` | Reopen the last result |
-| Tunnel tab: `n` `p` `g` `t` `m` `d` `u` `x` | New profile from a preset, paste a config, generate keys, test, toggle mode, delete, start, stop |
+| Tunnel tab: `n` `p` `g` `t` `m` `d` | New profile from a preset, paste a config, generate keys, test, toggle mode, delete |
+| Tunnel tab: `u` `f` `x` | Connect, connect with failover over all profiles, stop |
+| Tunnel tab: `s` `w` `e` | Kill switch, Tor and I2P next to the connection, turn another machine into your exit |
+| Status tab: `t` `z` | Take over from competing components, undo it |
 | Forms: `Ctrl+G` `Ctrl+R` `Ctrl+T` `Ctrl+S` | Generate field, generate all, show secrets, save |
 
 ### Apply flags
 
 ```
 --persona windows|macos|linux|ios|android   Network persona to project (default: windows)
---tunnel PROTOCOL             Tunnel protocol: tor, wireguard, i2p, shadowsocks, quic, lwo,
-                              tor-over-vpn, vpn-over-tor, tun2socks
+--tunnel PROTOCOL             Tunnel protocol: tor, wireguard, ssh, i2p, shadowsocks, quic,
+                              tor-over-vpn, tun2socks
 --tunnel-mode MODE            transparent (default) or socks
 --tunnel-config PATH          Config file for the tunnel (WireGuard .conf, Shadowsocks .json, etc.)
 ```
@@ -289,14 +346,18 @@ State is stored in `/var/log/idspoof/state.env` — an atomic key=value file bac
 The Go rewrite (`idspoof/`) replaces the original Bash scripts with a structured, cross-platform binary:
 
 ```
-cmd/idspoof/          CLI commands (cobra): apply, serve, restore, status, menu, daemon, version; the TUI
+cmd/idspoof/          CLI commands (cobra) and the TUI
 internal/
-  daemon/             Boot-time supervisor behind `idspoof daemon` (systemd notify)
+  vpn/                VPN client: connections, full tunnel, DNS, kill switch, failover
+  exitnode/           Your own exits: keys, deployment over SSH
+  takeover/           Finds and switches off competing components (Linux)
+  identity/           Host name per boot
+  daemon/             Boot-time supervisor behind `idspoof daemon`
   boot/               Boot profile (/etc/idspoof/boot.yaml)
   profile/            Tunnel profiles, preset catalog, key and password generators
   mac/                MAC generation and Linux interface manipulation
   netident/           Multi-OS network persona: sysctl, iptables, NFQUEUE, DHCP, mDNS
-  tunnel/             Protocol encapsulation: Tor, WireGuard, I2P, Shadowsocks, QUIC, tun2socks, combos
+  tunnel/             Bridge between `apply` and the vpn package; the tun2socks pivot
   spoofer/            Orchestrator: runs selected operations, collects results
   state/              Atomic key=value state file (bash v1 compatible)
   platform/           Platform abstraction + privilege checks
@@ -316,6 +377,7 @@ The original Bash toolkit is preserved in `legacy/` and in the `master` branch h
 - [x] Phase 6: Windows native (registry MAC, WMI hostname, Tcpip\Parameters)
 - [x] Phase 7: GitHub Actions CI + goreleaser multi-platform releases
 - [x] Phase 8: TUI-native control (profiles, presets, preview and revert guard), boot daemon, .deb/.rpm packages
+- [x] Phase 9: VPN client on Linux, macOS and Windows, own exits, kill switch, identity per boot, takeover
 
 ## Acknowledgements
 

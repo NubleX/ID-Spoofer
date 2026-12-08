@@ -34,6 +34,7 @@ if [[ "$(uname -s)" == Darwin ]]; then launchctl bootout system/com.idarti.idspo
 sleep 2
 "$BIN" boot off
 "$BIN" -q restore || true
-[[ "$(name)" == "$own" ]] || fail "the name is $(name), not $own"
+back="$(name)" # Windows may keep the same name in capitals
+[[ "$(tr A-Z a-z <<<"$back")" == "$(tr A-Z a-z <<<"$own")" ]] || fail "the name is $back, not $own"
 if [[ "$(uname -s)" == Darwin ]]; then [[ ! -e /Library/LaunchDaemons/com.idarti.idspoof.plist ]] || fail "launchd file left"; else sc.exe query idspoof && fail "service left" || true; fi
 echo "all good"
