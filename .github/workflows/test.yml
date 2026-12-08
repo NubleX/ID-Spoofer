@@ -75,6 +75,45 @@ jobs:
       - run: sudo systemctl stop tor i2pd || true
       - run: sudo env "PATH=$PATH" test/live.sh
 
+  package:
+    # The release files, built but not published, and the .deb installed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: idspoof/go.mod
+          cache-dependency-path: idspoof/go.sum
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: latest
+          args: release --snapshot --clean
+      - name: Windows zips hold the right wintun.dll, and the .deb installs
+        run: |
+          set -x
+          ls dist
+          for a in amd64 arm64; do
+            zip=$(ls dist/idspoof_*_windows_$a.zip)
+            unzip -l "$zip"
+            unzip -p "$zip" '*/wintun.dll' | cmp - idspoof/packaging/wintun/$a/wintun.dll
+            unzip -l "$zip" | grep -q wintun-LICENSE.txt
+          done
+          ls dist/idspoof_*_android_arm64.tar.gz
+          name=$(hostname)
+          sudo apt-get install -y ./dist/idspoof_*_linux_amd64.deb
+          test "$(hostname)" = "$name"
+          if systemctl is-active idspoof; then exit 1; fi
+          systemctl is-enabled idspoof
+          sudo idspoof boot
+          sudo idspoof status --json >/dev/null
+          sudo apt-get purge -y idspoof
+          if command -v idspoof; then exit 1; fi
+
   full:
     # Full mode changes routes and DNS, so it must be tried on the real
     # systems. Tor is the only exit that needs no second machine.
@@ -106,12 +145,10 @@ jobs:
         run: brew install --quiet tor && sudo env "PATH=$PATH" test/full-os.sh bin/idspoof
       - if: runner.os == 'Windows' && !cancelled()
         run: |
-          curl -sSfLo wintun.zip https://www.wintun.net/builds/wintun-0.14.1.zip
+          packaging/wintun.sh wintun && cp wintun/amd64/wintun.dll bin/
           curl -sSfLo tor.tgz https://archive.torproject.org/tor-package-archive/torbrowser/16.0.4/tor-expert-bundle-windows-x86_64-16.0.4.tar.gz
           sha256sum -c - <<'SUMS'
-          07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51  wintun.zip
           a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9  tor.tgz
           SUMS
-          unzip -jo wintun.zip wintun/bin/amd64/wintun.dll -d bin
           mkdir torbundle && tar -xzf tor.tgz -C torbundle
           PATH="$PWD/torbundle/tor:$PATH" test/full-os.sh bin/idspoof.exe

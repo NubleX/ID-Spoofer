@@ -4,6 +4,7 @@ package spoofer
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"strconv"
 
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/hostname"
@@ -95,6 +96,9 @@ func (o *Orchestrator) MACTargets() []string {
 // earlier idspoof invocation.
 func (o *Orchestrator) TunnelStatus() tunnel.Status {
 	if st := o.tunnelM.CurrentStatus(); st.Running {
+		return st
+	}
+	if st := tunnel.Session(); st.Running {
 		return st
 	}
 	if t := o.savedTunnel(); t != nil {
@@ -399,7 +403,11 @@ func (o *Orchestrator) applyTunnel(opts Options) Result {
 	cfg := map[string]string{"config": opts.TunnelCfg}
 	if opts.TunnelKill {
 		cfg["kill"] = "yes"
+		if opts.TunnelTrial {
+			cfg["kill"] = "trial"
+		}
 	}
+	cfg["with"] = strings.Join(opts.TunnelWith, ",")
 	if p, ok := o.state.Get("PERSONA_TYPE"); ok {
 		cfg["persona"] = p
 	}
@@ -431,6 +439,15 @@ func (o *Orchestrator) restoreTunnel(quiet bool) Result {
 			o.state.Set("TUNNEL_PROTOCOL", "")
 			o.state.Set("TUNNEL_MODE", "")
 			return Result{Operation: OpTunnel, Success: true, Details: t.Name() + " stopped"}
+		}
+		// After a failover the session runs another type than the recorded one.
+		if s := tunnel.Session(); s.Running {
+			if err := tunnel.Get(s.Protocol).Stop(); err != nil {
+				return Result{Operation: OpTunnel, Err: err}
+			}
+			o.state.Set("TUNNEL_PROTOCOL", "")
+			o.state.Set("TUNNEL_MODE", "")
+			return Result{Operation: OpTunnel, Success: true, Details: s.Protocol + " stopped"}
 		}
 		return Result{Operation: OpTunnel, Success: true, Details: "no active tunnel"}
 	}

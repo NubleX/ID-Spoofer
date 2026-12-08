@@ -11,7 +11,7 @@ LDFLAGS    := -X $(MODULE)/internal/config.Version=$(VERSION) \
 BIN_DIR    := bin
 CMD_DIR    := ./cmd/idspoof
 
-.PHONY: all build build-all clean test lint install uninstall snapshot
+.PHONY: all build build-all clean test test-integration test-boot lint install uninstall snapshot
 
 all: build
 
@@ -32,8 +32,14 @@ build-all:
 test:
 	go test -race ./...
 
+# VPN, exits, takeover and kill switch in throw-away network namespaces inside
+# a small virtual machine. Needs qemu; changes nothing on this machine.
 test-integration:
-	go test -race -tags integration ./...
+	test/vm.sh
+
+# Boots a virtual machine with systemd and NetworkManager several times.
+test-boot:
+	test/boot.sh
 
 lint:
 	golangci-lint run ./...

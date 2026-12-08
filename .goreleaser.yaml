@@ -5,6 +5,7 @@ project_name: idspoof
 before:
   hooks:
     - sh -c "cd idspoof && go mod tidy"
+    - sh idspoof/packaging/wintun.sh
 
 builds:
   - id: idspoof
@@ -16,6 +17,21 @@ builds:
     goos:
       - linux
       - darwin
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.Version={{.Version}}
+      - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.Commit={{.Commit}}
+      - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.BuildDate={{.Date}}
+  - id: idspoof-windows
+    main: ./cmd/idspoof
+    dir: idspoof
+    binary: idspoof
+    env:
+      - CGO_ENABLED=0
+    goos:
       - windows
     goarch:
       - amd64
@@ -43,13 +59,27 @@ builds:
       - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.BuildDate={{.Date}}
 
 archives:
+  # wintun.dll is WireGuard's signed driver library; full mode needs it.
+  - id: windows
+    ids:
+      - idspoof-windows
+    formats:
+      - zip
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    wrap_in_directory: true
+    files:
+      - README.md
+      - LICENSE
+      - src: "idspoof/packaging/wintun/{{ .Arch }}/wintun.dll"
+        dst: wintun.dll
+      - src: idspoof/packaging/wintun/wintun-LICENSE.txt
+        dst: wintun-LICENSE.txt
   - id: default
+    ids:
+      - idspoof
+      - idspoof-android
     formats:
       - tar.gz
-    format_overrides:
-      - goos: windows
-        formats:
-          - zip
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     wrap_in_directory: true
     files:
@@ -85,9 +115,9 @@ nfpms:
     homepage: https://idarti.com
     maintainer: NubleX <id@idarti.com>
     description: |-
-      Identity spoofing toolkit with a boot daemon and terminal UI.
-      Randomises MAC addresses, projects an OS network persona, and runs
-      tunnels (Tor, WireGuard, I2P, Shadowsocks, QUIC, tun2socks).
+      Identity spoofing toolkit and VPN client with a terminal UI.
+      Gives the machine a new host name, MAC address and network persona at
+      every start, and connects through WireGuard, Tor, I2P, SSH or a proxy.
     license: GPL-3.0-or-later
     section: net
     priority: optional

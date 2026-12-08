@@ -60,6 +60,16 @@ type queueReport struct {
 	State   string `json:"state"` // off, active, or stale: a rule nobody serves
 }
 
+// reportHostname tells the host name and who set it.
+func reportHostname() hostnameReport {
+	host, _ := os.Hostname()
+	orig, spoofed := stateM.Get("ORIG_HOSTNAME")
+	if set, ok := stateM.Get("SPOOFED_HOSTNAME"); ok && set == host && spoofed {
+		return hostnameReport{Current: host, Original: orig, SetBy: "idspoof"}
+	}
+	return hostnameReport{Current: host, SetBy: "system"}
+}
+
 func buildReport() report {
 	r := report{Version: config.Version, Time: time.Now().UTC(), OS: runtime.GOOS, Rules: []string{}, Competing: competitors()}
 	if r.Competing == nil {
@@ -67,12 +77,7 @@ func buildReport() report {
 	}
 	r.Persona, _ = stateM.Get("PERSONA_TYPE")
 
-	host, _ := os.Hostname()
-	orig, spoofed := stateM.Get("ORIG_HOSTNAME")
-	r.Hostname = hostnameReport{Current: host, SetBy: "system"}
-	if set, ok := stateM.Get("SPOOFED_HOSTNAME"); ok && set == host && spoofed {
-		r.Hostname.Original, r.Hostname.SetBy = orig, "idspoof"
-	}
+	r.Hostname = reportHostname()
 
 	st := orch.TunnelStatus()
 	r.Tunnel = tunnelReport{Running: st.Running}

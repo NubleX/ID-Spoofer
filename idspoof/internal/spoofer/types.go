@@ -31,8 +31,11 @@ type Options struct {
 	TunnelMode string // "transparent" or "socks" (default: "transparent")
 	TunnelCfg  string // path to tunnel config file
 	TunnelKill bool   // with the kill switch, confirmed earlier
-	DryRun     bool
-	Quiet      bool
+	// TunnelTrial leaves the kill switch on trial until vpn.Confirm.
+	TunnelTrial bool
+	TunnelWith  []string // tor or i2p next to the tunnel, for .onion and .i2p
+	DryRun      bool
+	Quiet       bool
 	// SkipTunnel makes Restore leave a running tunnel alone (scoped restore).
 	SkipTunnel bool
 	NoDaemon   bool // netident: don't start the rewriter daemon; an external manager owns the queue

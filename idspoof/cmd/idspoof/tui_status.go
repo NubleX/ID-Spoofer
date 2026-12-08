@@ -2,20 +2,36 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/netident"
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/takeover"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
 // statusModel displays the current system fingerprint and spoofing state.
-type statusModel struct{}
+type statusModel struct {
+	others  []takeover.Finding // what else controls the identity
+	scanned bool
+}
+
+// takeoverMsg asks for the terminal to switch the others off, or back on.
+type takeoverMsg struct{ undo bool }
 
 func newStatusModel() statusModel {
 	return statusModel{}
 }
 
 func (m statusModel) Update(msg tea.Msg) (statusModel, tea.Cmd) {
+	if k, ok := msg.(tea.KeyMsg); ok && runtime.GOOS == "linux" {
+		switch k.String() {
+		case "t":
+			return m, func() tea.Msg { return takeoverMsg{} }
+		case "z":
+			return m, func() tea.Msg { return takeoverMsg{undo: true} }
+		}
+	}
 	return m, nil
 }
 
@@ -24,13 +40,17 @@ func (m statusModel) View(width int) string {
 
 	// ── Hostname ──
 	b.WriteString(sPanelTitle.Render("  SYSTEM IDENTITY") + "\n")
-	b.WriteString(sSeparator.Render("  " + strings.Repeat("\u2500", min(width-4, 76))) + "\n\n")
+	b.WriteString(sSeparator.Render("  "+strings.Repeat("\u2500", min(width-4, 76))) + "\n\n")
 
-	hostname := runCmd("hostname")
+	name := reportHostname()
+	by := "the machine's own name"
+	if name.Original != "" {
+		by = "set for this start, really " + name.Original
+	}
 	b.WriteString(fmt.Sprintf("  %-22s %s  %s\n",
 		sTableHeader.Render("Hostname"),
-		sTableRow.Render(hostname),
-		sTableDim.Render("[not modified]")))
+		sTableRow.Render(name.Current),
+		sTableDim.Render("["+by+"]")))
 
 	// ── Persona state ──
 	personaType := "none"
@@ -43,9 +63,11 @@ func (m statusModel) View(width int) string {
 
 	b.WriteString("\n")
 
+	b.WriteString(m.othersPanel(width))
+
 	// ── Network Interfaces + MACs ──
 	b.WriteString(sPanelTitle.Render("  INTERFACES") + "\n")
-	b.WriteString(sSeparator.Render("  " + strings.Repeat("\u2500", min(width-4, 76))) + "\n")
+	b.WriteString(sSeparator.Render("  "+strings.Repeat("\u2500", min(width-4, 76))) + "\n")
 
 	origMACs, _ := stateM.Get("ORIG_MACS")
 	origMap := parseMACState(origMACs)
@@ -62,7 +84,7 @@ func (m statusModel) View(width int) string {
 
 	// ── TCP/IP Fingerprint ──
 	b.WriteString(sPanelTitle.Render("  TCP/IP FINGERPRINT") + "\n")
-	b.WriteString(sSeparator.Render("  " + strings.Repeat("\u2500", min(width-4, 76))) + "\n")
+	b.WriteString(sSeparator.Render("  "+strings.Repeat("\u2500", min(width-4, 76))) + "\n")
 
 	type fpRow struct {
 		label string
@@ -78,11 +100,11 @@ func (m statusModel) View(width int) string {
 	}
 
 	origKeys := map[string]string{
-		"net.ipv4.ip_default_ttl":   "ORIG_TTL",
-		"net.ipv4.tcp_timestamps":   "ORIG_TCP_TIMESTAMPS",
+		"net.ipv4.ip_default_ttl":     "ORIG_TTL",
+		"net.ipv4.tcp_timestamps":     "ORIG_TCP_TIMESTAMPS",
 		"net.ipv4.tcp_window_scaling": "ORIG_TCP_WINDOW_SCALING",
-		"net.ipv4.tcp_sack":          "ORIG_TCP_SACK",
-		"net.ipv4.tcp_ecn":           "ORIG_TCP_ECN",
+		"net.ipv4.tcp_sack":           "ORIG_TCP_SACK",
+		"net.ipv4.tcp_ecn":            "ORIG_TCP_ECN",
 	}
 
 	for _, r := range rows {
@@ -104,7 +126,7 @@ func (m statusModel) View(width int) string {
 
 	// ── iptables ──
 	b.WriteString(sPanelTitle.Render("  IPTABLES") + "\n")
-	b.WriteString(sSeparator.Render("  " + strings.Repeat("\u2500", min(width-4, 76))) + "\n")
+	b.WriteString(sSeparator.Render("  "+strings.Repeat("\u2500", min(width-4, 76))) + "\n")
 
 	iptOut := runCmd("iptables", "-t", "mangle", "-S", "IDSPOOF_NETEMU")
 	if strings.Contains(iptOut, "IDSPOOF_NETEMU") {
@@ -118,7 +140,7 @@ func (m statusModel) View(width int) string {
 		// Check old chain name for backward compat.
 		iptOutOld := runCmd("iptables", "-t", "mangle", "-S", "IDSPOOF_WINEMU")
 		if strings.Contains(iptOutOld, "IDSPOOF_WINEMU") {
-			sWarn.Render("  IDSPOOF_WINEMU chain (legacy) active")
+			b.WriteString(sWarn.Render("  IDSPOOF_WINEMU chain (legacy) active") + "\n")
 		} else {
 			b.WriteString(sTableDim.Render("  No ID-Spoofer iptables rules") + "\n")
 		}
@@ -139,14 +161,12 @@ func (m statusModel) View(width int) string {
 	// ── Tunnel ──
 	b.WriteString("\n")
 	b.WriteString(sPanelTitle.Render("  TUNNEL") + "\n")
-	b.WriteString(sSeparator.Render("  " + strings.Repeat("\u2500", min(width-4, 76))) + "\n")
+	b.WriteString(sSeparator.Render("  "+strings.Repeat("\u2500", min(width-4, 76))) + "\n")
 
-	tunnelProto, _ := stateM.Get("TUNNEL_PROTOCOL")
-	tunnelMode, _ := stateM.Get("TUNNEL_MODE")
-	if tunnelProto != "" {
-		b.WriteString(fmt.Sprintf("  %s  mode: %s\n",
-			sSpoofed.Render(tunnelProto),
-			sTableRow.Render(tunnelMode)))
+	if st := orch.TunnelStatus(); st.Running {
+		b.WriteString(fmt.Sprintf("  %s  mode: %s  %s\n",
+			sSpoofed.Render(st.Protocol),
+			sTableRow.Render(string(st.Mode)), sTableDim.Render(st.Details)))
 	} else {
 		b.WriteString(sTableDim.Render("  No active tunnel") + "\n")
 	}
@@ -157,5 +177,31 @@ func (m statusModel) View(width int) string {
 			sTableDim.Render("State version:"), sTableRow.Render(v)))
 	}
 
+	return b.String()
+}
+
+// othersPanel lists what competes with ID-Spoofer on this machine.
+func (m statusModel) othersPanel(width int) string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(sPanelTitle.Render("  WHO ELSE SETS YOUR IDENTITY") + "\n")
+	b.WriteString(sSeparator.Render("  "+strings.Repeat("\u2500", min(width-4, 76))) + "\n")
+	active := takeover.Active(m.others)
+	switch {
+	case !m.scanned:
+		b.WriteString(sTableDim.Render("  looking...") + "\n")
+	case len(m.others) == 0:
+		b.WriteString(sOK.Render("  nobody") + "\n")
+	default:
+		for _, f := range active {
+			b.WriteString(fmt.Sprintf("  %s %s  %s\n", sWarn.Render("!"), sTableRow.Render(f.Name), sTableDim.Render(strings.Join(f.Controls, ", "))))
+		}
+		if n := len(m.others) - len(active); n > 0 {
+			b.WriteString(sTableDim.Render(fmt.Sprintf("  %d more installed, but switched off", n)) + "\n")
+		}
+	}
+	b.WriteString(sTableDim.Render("  [t] take over, with backup   [z] undo the takeover") + "\n")
 	return b.String()
 }

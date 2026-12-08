@@ -143,6 +143,9 @@ func (m mainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.openBoot(), nil
 
 		case "s", "S":
+			if m.activeTab == tabTunnel && msg.String() == "s" {
+				break // s is the kill switch on the tunnel tab
+			}
 			// Manual rescan.
 			m.dashboard.scanning = true
 			return m, tea.Batch(m.dashboard.spinner.Tick, probeNetwork)
@@ -187,8 +190,28 @@ func (m mainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(fetchLiveCmd(), liveTickCmd())
 	case openFormMsg:
 		return m.openPresets(msg.tunnel), nil
-	case bootDoneMsg:
+	case noticeMsg:
 		m.lastMsg, m.lastOK = msg.text, msg.ok
+		return m, nil
+	case openDeployMsg:
+		return m.openDeploy(), nil
+	case autoTunnelMsg:
+		return m, inTerminal("connection", m.tunnel.autoArgs()...)
+	case takeoverMsg:
+		if msg.undo {
+			return m, inTerminal("takeover undo", "takeover", "--undo")
+		}
+		return m, inTerminal("takeover", "takeover")
+	case termDoneMsg:
+		m.lastMsg, m.lastOK = msg.what+" finished", msg.err == nil
+		if msg.err != nil {
+			m.lastMsg = msg.what + " failed"
+		}
+		m.tunnel.reload()
+		m.dashboard.scanning = true
+		return m, tea.Batch(scanCompetitors, fetchLiveCmd(), m.dashboard.spinner.Tick, probeNetwork)
+	case competitorsMsg:
+		m.status.others, m.status.scanned = msg, true
 		return m, nil
 	case openGenMsg:
 		return m.openGen(), nil
@@ -331,6 +354,9 @@ func (m *mainModel) enterTab() tea.Cmd {
 		m.liveLoop = true
 		cmds = append(cmds, fetchLiveCmd(), liveTickCmd())
 	}
+	if m.activeTab == tabStatus {
+		cmds = append(cmds, scanCompetitors)
+	}
 	return tea.Batch(cmds...)
 }
 
@@ -344,6 +370,10 @@ func (m mainModel) withTunnel(opts spoofer.Options, proto string) (spoofer.Optio
 	opts.TunnelMode = m.tunnel.modeFor(proto)
 	if prof != nil {
 		opts.TunnelCfg = prof.ConfigPath
+	}
+	if takesOptions(proto, opts.TunnelMode) {
+		opts.TunnelKill, opts.TunnelTrial = m.tunnel.kill, m.tunnel.kill
+		opts.TunnelWith = sideChoices[m.tunnel.side]
 	}
 	return opts, prof, ""
 }

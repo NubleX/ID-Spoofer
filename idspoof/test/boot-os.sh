@@ -11,7 +11,7 @@ if [[ "$(uname -s)" == Darwin ]]; then
 	conf=/etc/idspoof/boot.yaml
 	name() { scutil --get ComputerName; }
 else
-	conf="$(cygpath "$PROGRAMDATA")/idspoof/boot.yaml"
+	conf="$(cygpath "$ProgramData")/idspoof/boot.yaml"
 	name() { powershell -NoProfile -Command "(Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\ComputerName\\ComputerName').ComputerName" | tr -d '\r'; }
 fi
 own="$(name)"; echo "own name: $own"

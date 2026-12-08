@@ -44,3 +44,6 @@ dist/
 *.rpm
 *.tar.gz
 *.zip
+
+# Downloaded by packaging/wintun.sh
+idspoof/packaging/wintun/

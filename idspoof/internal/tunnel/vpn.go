@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/config"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/vpn"
@@ -56,7 +57,10 @@ func (t *vpnTunnel) Start(mode Mode, cfg map[string]string) error {
 	} else {
 		job.Persona = cfg["persona"]
 		job.Kill = cfg["kill"] != ""
-		job.Confirmed = job.Kill
+		job.Confirmed = cfg["kill"] == "yes"
+		if w := cfg["with"]; w != "" {
+			job.With = strings.Split(w, ",")
+		}
 	}
 	_, err := vpn.Start(StateDir, job)
 	return err
@@ -68,14 +72,29 @@ func (t *vpnTunnel) Stop() error {
 }
 
 func (t *vpnTunnel) Status() Status {
-	st, ok := vpn.Current(StateDir)
-	if !ok || st.Tunnel != t.proto {
-		return Status{Protocol: t.proto}
+	if s := Session(); s.Protocol == t.proto {
+		return s
 	}
-	s := Status{Running: true, Protocol: t.proto, Mode: ModeTransparent, Endpoint: "all traffic",
+	return Status{Protocol: t.proto}
+}
+
+// Session is the running VPN session, whatever type it uses at the moment:
+// with several profiles it changes when one fails.
+func Session() Status {
+	st, ok := vpn.Current(StateDir)
+	if !ok || Registry[st.Tunnel] == nil {
+		return Status{}
+	}
+	s := Status{Running: true, Protocol: st.Tunnel, Mode: ModeTransparent, Endpoint: "all traffic",
 		Details: fmt.Sprintf("%s: %s", st.Profile, st.State)}
 	if st.Mode == vpn.ModeProxy {
 		s.Mode, s.Endpoint = ModeSocks, "socks5://"+st.Listen
+	}
+	if st.Kill != "" {
+		s.Details += ", kill switch " + st.Kill
+	}
+	if len(st.With) > 0 {
+		s.Details += ", next to it " + strings.Join(st.With, " and ")
 	}
 	return s
 }

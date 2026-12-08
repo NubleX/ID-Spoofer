@@ -30,7 +30,7 @@ var tunnelItems = []checkItem{
 	{
 		label: "WireGuard", opKey: "tunnel-wireguard", group: "tunnel",
 		descTitle:   "WireGuard VPN",
-		description: "Fast and built in: no wg-quick needed.\n\n\u2022 Your own exit, or any provider's .conf\n\u2022 Commands in the file are never run\n\nPress p to paste a .conf",
+		description: "Fast and built in: no wg-quick needed.\n\n\u2022 Your own exit, or any provider's .conf\n\u2022 Commands in the file are never run\n\nPress p to paste a .conf, e for your own",
 	},
 	{
 		label: "SSH", opKey: "tunnel-ssh", group: "tunnel",
@@ -76,6 +76,8 @@ type tunnelModel struct {
 	profiles []profile.Profile
 	picked   map[string]string // tunnel -> picked profile name
 	mode     string            // routing mode for new profiles and profile-less tunnels
+	kill     bool              // kill switch for the next start
+	side     int               // index into sideChoices
 	note     string
 	noteOK   bool
 	delArm   string // profile name armed for deletion (press d again)
@@ -89,6 +91,8 @@ type (
 	openGenMsg     struct{}
 	startTunnelMsg struct{}
 	stopTunnelMsg  struct{}
+	autoTunnelMsg  struct{}
+	openDeployMsg  struct{}
 )
 
 func newTunnelModel() tunnelModel {
@@ -271,6 +275,23 @@ func (m tunnelModel) Update(msg tea.Msg) (tunnelModel, tea.Cmd) {
 		m.say(m.testProfile(proto))
 	case "u":
 		return m, func() tea.Msg { return startTunnelMsg{} }
+	case "s":
+		m.kill = !m.kill
+		if m.kill {
+			m.say(true, "kill switch: on for the next start (all-traffic mode)")
+		} else {
+			m.say(true, "kill switch: off for the next start")
+		}
+	case "w":
+		m.side = (m.side + 1) % len(sideChoices)
+	case "f":
+		if len(m.profiles) == 0 {
+			m.say(false, "no saved profile yet: press n, p or e first")
+			break
+		}
+		return m, func() tea.Msg { return autoTunnelMsg{} }
+	case "e":
+		return m, func() tea.Msg { return openDeployMsg{} }
 	case "x":
 		return m, func() tea.Msg { return stopTunnelMsg{} }
 	}
@@ -411,7 +432,19 @@ func (m tunnelModel) profilePanel() string {
 		}
 		b.WriteString(st.Render("  "+m.note) + "\n")
 	}
-	b.WriteString(sTableDim.Render("  [n]ew  [p]aste  [g]enerate keys  [d]elete  [t]est  [m]ode  [u]p  [x] stop") + "\n")
+	if takesOptions(proto, m.modeFor(proto)) {
+		kill := "off"
+		if m.kill {
+			kill = "on"
+		}
+		side := "nothing"
+		if w := sideChoices[m.side]; len(w) > 0 {
+			side = strings.Join(w, " and ")
+		}
+		b.WriteString(fmt.Sprintf("  kill switch: %s   next to it: %s\n", sChecked.Render(kill), sChecked.Render(side)))
+	}
+	b.WriteString(sTableDim.Render("  [n]ew  [p]aste  [g]enerate keys  [d]elete  [t]est  [m]ode  [s] kill switch  [w] .onion/.i2p") + "\n")
+	b.WriteString(sTableDim.Render("  [u]p  [f] up with failover over all profiles  [x] stop  [e] make another machine your exit") + "\n")
 	return b.String()
 }
 
@@ -430,6 +463,9 @@ func (m tunnelModel) livePanel() string {
 	st := m.live.status
 	if st.Running {
 		b.WriteString(fmt.Sprintf("  %s %s   %s\n", sUp.Render("● running"), sChecked.Render(st.Protocol), sTableRow.Render(st.Endpoint)))
+		if st.Details != "" {
+			b.WriteString(sTableDim.Render("  "+st.Details) + "\n")
+		}
 	} else {
 		b.WriteString(sDown.Render("  ○ no active tunnel") + "\n")
 	}

@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -77,12 +77,13 @@ type flowModel struct {
 	genLines []string
 
 	// boot overlay: what is saved, what is selected, why it cannot be saved.
-	bootNow  boot.Config
-	bootProp boot.Config
-	bootErr  string
-	bootSvc  string
-	formErr  string
-	tunnel   string
+	bootNow     boot.Config
+	bootProp    boot.Config
+	bootErr     string
+	bootDefault bool
+	bootSvc     string
+	formErr     string
+	tunnel      string
 }
 
 func newFlowModel() flowModel {
@@ -212,7 +213,7 @@ func buildPreview(opts spoofer.Options, prof *profile.Profile, warnings []string
 			pt = netident.PersonaWindows
 		}
 		l = append(l, fmt.Sprintf("TCP/IP persona: %s", pt))
-		l = append(l, "  sysctl values, iptables chain IDSPOOF_NETEMU, NFQUEUE 42, DHCP hostname")
+		l = append(l, "  sysctl values, iptables chain IDSPOOF_NETEMU, NFQUEUE 42, name sent by DHCP")
 	}
 	if opts.SysInfo {
 		l = append(l, "System profile: generate a random hardware profile (display only)")
@@ -227,7 +228,13 @@ func buildPreview(opts spoofer.Options, prof *profile.Profile, warnings []string
 			l = append(l, "  profile "+prof.Name+" ("+prof.ConfigPath+")")
 		}
 		if mode == string(tunnel.ModeTransparent) && opts.Tunnel != "tun2socks" {
-			l = append(l, "  ! transparent mode redirects all system traffic through the tunnel")
+			l = append(l, "  ! transparent mode sends all system traffic through the tunnel")
+		}
+		if opts.TunnelKill {
+			l = append(l, "  ! kill switch: if the tunnel fails, nothing gets out except to the local network")
+		}
+		if len(opts.TunnelWith) > 0 {
+			l = append(l, "  next to it: "+strings.Join(opts.TunnelWith, " and "))
 		}
 	}
 	for _, w := range warnings {
@@ -296,6 +303,9 @@ func (m mainModel) updateOverlay(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "y", "Y", "enter":
 			m.flow.kind = ovNone
 			m.lastMsg, m.lastOK = "changes kept", true
+			if m.flow.pending.TunnelKill {
+				return m, keepKill
+			}
 		case "n", "N", "esc":
 			return m.startRevert("Reverted")
 		}
@@ -366,12 +376,17 @@ func (m mainModel) handleOpDone(msg opDoneMsg) (tea.Model, tea.Cmd) {
 	rescan := tea.Batch(m.dashboard.spinner.Tick, probeNetwork)
 	m.dashboard.scanning = true
 
-	if !msg.restore && m.identity.guardEnabled() && anyApplied(msg.opts, msg.results) {
+	if !msg.restore && (m.identity.guardEnabled() || msg.opts.TunnelKill) && anyApplied(msg.opts, msg.results) {
 		m.flow.kind = ovGuard
 		m.flow.title = "Keep these changes?"
 		m.flow.lines = lines
 		m.flow.revert = guardRevert(msg.opts)
+		m.flow.pending = msg.opts
 		m.flow.deadline = time.Now().Add(guardSeconds * time.Second)
+		if msg.opts.TunnelKill {
+			// The kill switch has its own trial, which began earlier.
+			m.flow.deadline = m.flow.deadline.Add(-5 * time.Second)
+		}
 		return m, tea.Batch(guardTickCmd(), rescan)
 	}
 	m.flow.kind = ovResult
@@ -584,6 +599,9 @@ func (m mainModel) updateForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m mainModel) submitForm() (tea.Model, tea.Cmd) {
+	if m.flow.kind == ovForm && m.flow.preset.ID == deployPreset {
+		return m.submitDeploy()
+	}
 	name := strings.TrimSpace(m.flow.inputs[0].Value())
 	if name == "" && m.flow.kind == ovForm {
 		name = m.flow.preset.ID
@@ -660,6 +678,7 @@ func (m mainModel) proposedBoot() boot.Config {
 	if proto := m.tunnel.selectedTunnel(); proto != "" {
 		bc.Tunnel = proto
 		bc.Mode = m.tunnel.modeFor(proto)
+		bc.KillSwitch = m.tunnel.kill && takesOptions(proto, bc.Mode)
 		if p := m.tunnel.pickedProfile(proto); p != nil {
 			bc.Profile = p.Name
 		}
@@ -668,71 +687,68 @@ func (m mainModel) proposedBoot() boot.Config {
 }
 
 func serviceState() string {
+	if runtime.GOOS != "linux" {
+		return "registered when you save"
+	}
 	en := runCmd("systemctl", "is-enabled", "idspoof")
-	ac := runCmd("systemctl", "is-active", "idspoof")
-	if en == "N/A" && ac == "N/A" {
+	if en == "N/A" {
 		return "not installed (run the installer, or install the .deb package)"
 	}
-	return en + ", " + ac
+	return en
 }
 
 func (m mainModel) openBoot() mainModel {
-	now, err := boot.Load(bootConfigPath)
+	now, isDefault, err := boot.LoadOrDefault(bootConfigPath)
 	m.flow.bootNow = now
+	m.flow.bootDefault = isDefault
 	m.flow.bootErr = ""
 	if err != nil {
 		m.flow.bootErr = "saved boot profile is invalid: " + err.Error()
 	}
 	m.flow.bootProp = m.proposedBoot()
+	m.flow.bootProp.Hostname = now.Hostname
 	if err := m.flow.bootProp.Validate(); err != nil && m.flow.bootErr == "" {
 		m.flow.bootErr = "selection cannot be saved: " + err.Error()
 	}
 	m.flow.bootSvc = serviceState()
 	m.flow.kind = ovBoot
-	m.flow.title = "Start at boot"
+	m.flow.title = "New identity at every start"
 	return m
 }
 
-type bootDoneMsg struct {
-	text string
-	ok   bool
-}
-
-func restartServiceCmd() tea.Cmd {
-	return func() tea.Msg {
-		out, err := exec.Command("systemctl", "restart", "idspoof").CombinedOutput()
-		if err != nil {
-			return bootDoneMsg{"restart failed: " + strings.TrimSpace(string(out)+" "+err.Error()), false}
-		}
-		return bootDoneMsg{"idspoof service restarted", true}
-	}
-}
-
 func (m mainModel) updateBoot(k string) (tea.Model, tea.Cmd) {
+	var err error
 	switch k {
-	case "s", "S", "r", "R":
-		if m.flow.bootErr != "" && m.flow.bootProp.Validate() != nil {
+	case "h", "H":
+		m.flow.bootProp.Hostname = !m.flow.bootProp.Hostname
+		return m, nil
+	case "s", "S":
+		if m.flow.bootProp.Validate() != nil {
 			return m, nil
 		}
-		if err := boot.Save(bootConfigPath, m.flow.bootProp); err != nil {
-			m.flow.bootErr = "save failed: " + err.Error()
-			return m, nil
+		if err = boot.Save(bootConfigPath, m.flow.bootProp); err == nil {
+			err = installBoot()
 		}
-		m.flow.kind = ovNone
-		m.lastMsg, m.lastOK = "boot profile saved: "+m.flow.bootProp.Summary(), true
-		if k == "r" || k == "R" {
-			return m, restartServiceCmd()
+		m.lastMsg = "from the next start: " + m.flow.bootProp.Summary()
+	case "o", "O":
+		off := m.flow.bootNow
+		off.Switch = "false"
+		if err = boot.Save(bootConfigPath, off); err == nil {
+			err = removeBoot()
 		}
-	case "c", "C":
-		if err := boot.Clear(bootConfigPath); err != nil {
-			m.flow.bootErr = "clear failed: " + err.Error()
-			return m, nil
-		}
-		m.flow.kind = ovNone
-		m.lastMsg, m.lastOK = "boot profile cleared", true
+		m.lastMsg = "off: restart to be rid of the current identity"
 	case "esc":
 		m.flow.kind = ovNone
+		return m, nil
+	default:
+		return m, nil
 	}
+	if err != nil {
+		m.flow.bootErr = err.Error()
+		m.lastMsg = ""
+		return m, nil
+	}
+	m.flow.kind, m.lastOK = ovNone, true
 	return m, nil
 }
 
@@ -810,12 +826,21 @@ func (m mainModel) viewOverlay(width int) string {
 		b.WriteString("\n" + sCursor.Render("[Esc]") + sHelpBar.Render(" cancel"))
 		return boxStyle(colorCyan, w).Render(b.String())
 	case ovBoot:
+		nowText := f.bootNow.Summary()
+		if f.bootDefault {
+			nowText += " (default)"
+		}
 		b.WriteString(sPanelTitle.Render(f.title) + "\n\n")
-		b.WriteString(fmt.Sprintf("%-22s %s\n", sTableHeader.Render("Saved boot profile"), sTableRow.Render(f.bootNow.Summary())))
+		b.WriteString(fmt.Sprintf("%-22s %s\n", sTableHeader.Render("At the next start"), sTableRow.Render(nowText)))
 		b.WriteString(fmt.Sprintf("%-22s %s\n", sTableHeader.Render("Selected in the TUI"), sChecked.Render(f.bootProp.Summary())))
 		b.WriteString(fmt.Sprintf("%-22s %s\n\n", sTableHeader.Render("Service"), sTableRow.Render(f.bootSvc)))
-		note := "The service starts before the network, so the MAC and persona are already spoofed on the first DHCP request. " +
-			"Boot changes have no revert guard. Recovery: add idspoof.disable=1 to the kernel command line, or run: idspoof restore"
+		note := "Set before the network comes up, so the first DHCP request already carries it. Saving changes nothing now; it counts from the next start. " +
+			"A kill switch saved here is not asked about again, and .onion/.i2p next to the tunnel is not part of it. "
+		if runtime.GOOS == "linux" {
+			note += "If a start goes wrong, add idspoof.disable=1 to the kernel command line in the boot menu."
+		} else {
+			note += "`idspoof restore` puts the host name back."
+		}
 		for _, l := range wrapLines([]string{note}, w-6) {
 			b.WriteString(sTableDim.Render(l) + "\n")
 		}
@@ -823,8 +848,8 @@ func (m mainModel) viewOverlay(width int) string {
 			b.WriteString("\n" + sFail.Render("x "+f.bootErr) + "\n")
 		}
 		b.WriteString("\n" + sCursor.Render("[S]") + sHelpBar.Render(" save selection   ") +
-			sCursor.Render("[R]") + sHelpBar.Render(" save and restart service   ") +
-			sCursor.Render("[C]") + sHelpBar.Render(" clear   ") +
+			sCursor.Render("[H]") + sHelpBar.Render(" host name yes/no   ") +
+			sCursor.Render("[O]") + sHelpBar.Render(" switch off   ") +
 			sCursor.Render("[Esc]") + sHelpBar.Render(" close"))
 		return boxStyle(colorYellow, w).Render(b.String())
 	case ovGen:
@@ -872,14 +897,21 @@ func (m mainModel) viewOverlay(width int) string {
 	return ""
 }
 
-// wrapLines hard-wraps each line to width, keeping continuation lines indented.
+// wrapLines wraps each line to width, at a space where there is one, keeping continuation lines indented.
 func wrapLines(lines []string, width int) []string {
 	var out []string
 	for _, l := range lines {
 		r := []rune(l)
 		for len(r) > width {
-			out = append(out, string(r[:width]))
-			r = append([]rune("    "), r[width:]...)
+			cut := width
+			for i := width; i > width/2; i-- {
+				if r[i] == ' ' {
+					cut = i
+					break
+				}
+			}
+			out = append(out, string(r[:cut]))
+			r = append([]rune("    "), []rune(strings.TrimLeft(string(r[cut:]), " "))...)
 		}
 		out = append(out, string(r))
 	}
