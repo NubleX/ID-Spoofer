@@ -42,8 +42,14 @@ cp -a /etc/protocols /etc/services "$WORK/etc/" 2>/dev/null || true
 [[ -f /etc/ethertypes ]] && cp /etc/ethertypes "$WORK/etc/"
 printf 'nameserver 10.1.0.1\n' >"$WORK/etc/resolv.conf"
 printf '127.0.0.1 localhost\n' >"$WORK/etc/hosts"
+# Without a shadow file nss-systemd reports root as locked and sshd refuses it.
+printf 'root:*:20000::::::\n' >"$WORK/etc/shadow"
+chmod 600 "$WORK/etc/shadow"
+sed -i 's#^\(root:.*\):[^:]*$#\1:/bin/bash#' "$WORK/etc/passwd"
 mount --bind "$WORK/etc" /etc
 mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /var/lib
+mount -t tmpfs tmpfs /usr/local/bin
 mkdir -p /run/netns /run/lock
 export STATE="$WORK/state"
 
@@ -87,6 +93,18 @@ topology() {
 	cl netprobe wait 203.0.113.80:80 5s
 }
 
+# An exit in the ex namespace, and a client config for it in $WORK/client.conf.
+start_exit() {
+	local d="$WORK/exit"
+	rm -rf "$d"; mkdir -p "$d"
+	in_ns ex idspoof --state-dir "$d" exit init --endpoint 203.0.113.10:51820 >/dev/null
+	in_ns ex idspoof --state-dir "$d" exit add-peer laptop "$@" >"$WORK/client.conf"
+	in_ns ex idspoof --state-dir "$d" exit run >"$WORK/log/exit" 2>&1 &
+	disown -a
+	for _ in $(seq 50); do grep -q listening "$WORK/log/exit" && return; sleep 0.1; done
+	fail "exit: $(cat "$WORK/log/exit")"
+}
+
 teardown() {
 	local n
 	pkill -KILL netprobe 2>/dev/null || true
@@ -99,6 +117,8 @@ teardown() {
 skip() { echo "$*"; exit 77; }
 need_root() { [[ -n "${REAL_ROOT:-}" ]] || skip "needs real root (use test/vm.sh)"; }
 fail() { echo "    FAIL: $*" >&2; exit 1; }
+# grep -q closes the pipe early, which pipefail turns into a failure.
+has() { grep "$@" >/dev/null; }
 eq() { [[ "$2" == "$3" ]] || fail "$1: got '$2', want '$3'"; }
 # Everything idspoof can leave behind in the client namespace.
 footprint() {
@@ -106,7 +126,7 @@ footprint() {
 	ip -n cl rule; ip -n cl route show table all | grep -v '^local\|^broadcast' | sort
 	cl nft list ruleset 2>/dev/null
 }
-export -f fail skip need_root eq footprint
+export -f fail has skip need_root eq footprint start_exit
 
 failed=0 ran=0
 for c in "$HERE"/cases/*.sh; do

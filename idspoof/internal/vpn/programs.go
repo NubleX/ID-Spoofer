@@ -1,0 +1,379 @@
+package vpn
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+
+	"gopkg.in/yaml.v3"
+)
+
+// TorConf are the optional settings of a Tor profile.
+type TorConf struct {
+	// Bridges hide from the network that Tor is in use. Each is a bridge line
+	// as handed out by bridges.torproject.org.
+	Bridges []string `yaml:"bridges"`
+	// Transport is the program for obfuscated bridges, such as obfs4proxy.
+	Transport string `yaml:"transport"`
+	// Country limits the exit to one country, as a two-letter code.
+	Country string `yaml:"country"`
+	// upstream is a local SOCKS port Tor itself must go through (Tor over
+	// VPN).
+	upstream string
+	dnsPort  int
+}
+
+var (
+	bridgeRe  = regexp.MustCompile(`^[A-Za-z0-9 .:,;=/+_\[\]-]{8,600}$`)
+	countryRe = regexp.MustCompile(`^[a-z]{2}$`)
+	pathRe    = regexp.MustCompile(`^[A-Za-z0-9 _./:\\()-]+$`)
+)
+
+func (t TorConf) torrc(dir string, port int) (string, error) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "ClientOnly 1\nSocksPort 127.0.0.1:%d\nDataDirectory %s\nLog notice stdout\n", port, quote(filepath.Join(dir, "data")))
+	// Tor leaves when we do, even after kill -9.
+	fmt.Fprintf(&b, "__OwningControllerProcess %d\n", os.Getpid())
+	if t.upstream != "" {
+		fmt.Fprintf(&b, "Socks5Proxy %s\n", t.upstream)
+	}
+	if t.dnsPort != 0 {
+		fmt.Fprintf(&b, "DNSPort 127.0.0.1:%d\n", t.dnsPort)
+	}
+	if t.Country != "" {
+		if !countryRe.MatchString(t.Country) {
+			return "", fmt.Errorf("country must be a two-letter code such as de")
+		}
+		fmt.Fprintf(&b, "ExitNodes {%s}\nStrictNodes 1\n", t.Country)
+	}
+	if len(t.Bridges) > 0 {
+		b.WriteString("UseBridges 1\n")
+		kinds := map[string]bool{}
+		for _, l := range t.Bridges {
+			l = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), "Bridge "))
+			if !bridgeRe.MatchString(l) {
+				return "", fmt.Errorf("a bridge line has unexpected characters")
+			}
+			if f := strings.Fields(l)[0]; !strings.Contains(f, ":") {
+				kinds[f] = true
+			}
+			fmt.Fprintf(&b, "Bridge %s\n", l)
+		}
+		for k := range kinds {
+			if t.Transport == "" {
+				return "", fmt.Errorf("%s bridges need a transport program (set transport)", k)
+			}
+			if !filepath.IsAbs(t.Transport) || !pathRe.MatchString(t.Transport) {
+				return "", fmt.Errorf("transport must be the full path of a program")
+			}
+			fmt.Fprintf(&b, "ClientTransportPlugin %s exec %s\n", k, t.Transport)
+		}
+	}
+	return b.String(), nil
+}
+
+func quote(p string) string {
+	return `"` + strings.ReplaceAll(strings.ReplaceAll(p, `\`, `\\`), `"`, `\"`) + `"`
+}
+
+// OpenTor starts Tor and waits until it has built a circuit.
+func OpenTor(ctx context.Context, t TorConf, base string, logf Logf) (Link, error) {
+	bin, err := findProgram("tor")
+	if err != nil {
+		return nil, err
+	}
+	port, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	dir, err := workDir(base, "tor", "")
+	if err != nil {
+		return nil, err
+	}
+	rc, err := t.torrc(dir, port)
+	if err == nil {
+		rc, err = handOver(dir, "torrc", rc)
+	}
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	ready := make(chan struct{})
+	var once sync.Once
+	c, err := startChild(bin, dir, []string{"-f", rc, "--defaults-torrc", os.DevNull}, childOpts{Line: func(l string) {
+		if _, p, ok := strings.Cut(l, "Bootstrapped "); ok {
+			logf("tor: %s", p)
+			if strings.HasPrefix(p, "100%") {
+				once.Do(func() { close(ready) })
+			}
+		}
+	}})
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	if err := c.waitReady(ctx, ready); err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	return openChild(ctx, c, port, dir, false)
+}
+
+// I2PConf are the settings of an I2P profile.
+type I2PConf struct {
+	// Outproxy is a volunteer's .i2p address that forwards to the normal web,
+	// for example http://exit.stormycloud.i2p. Empty: only .i2p sites work.
+	Outproxy string `yaml:"outproxy"`
+}
+
+var outproxyRe = regexp.MustCompile(`^http://[a-z0-9.-]+\.i2p(:[0-9]{1,5})?/?$`)
+
+// i2pLink sends .i2p names to the SOCKS port and everything else to the
+// outproxy, if there is one.
+type i2pLink struct {
+	*childLink
+	web Link
+}
+
+func (l *i2pLink) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	if strings.HasSuffix(strings.ToLower(strings.TrimSuffix(host, ".")), ".i2p") {
+		return l.childLink.DialContext(ctx, network, address)
+	}
+	if l.web == nil {
+		return nil, fmt.Errorf("I2P only reaches .i2p sites; set an outproxy for the normal web")
+	}
+	return l.web.DialContext(ctx, network, address)
+}
+
+// OpenI2P starts i2pd as a client that carries nobody else's traffic.
+func OpenI2P(ctx context.Context, conf I2PConf, base string, logf Logf) (Link, error) {
+	if conf.Outproxy != "" && !outproxyRe.MatchString(conf.Outproxy) {
+		return nil, fmt.Errorf("the outproxy must look like http://name.i2p")
+	}
+	bin, err := findProgram("i2pd")
+	if err != nil {
+		return nil, err
+	}
+	socks, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	web, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	dir, err := workDir(base, "i2p", "")
+	if err != nil {
+		return nil, err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "log = stdout\nloglevel = warn\nnotransit = true\nfloodfill = false\n")
+	fmt.Fprintf(&b, "[http]\nenabled = false\n[sam]\nenabled = false\n[bob]\nenabled = false\n[i2cp]\nenabled = false\n[i2pcontrol]\nenabled = false\n")
+	fmt.Fprintf(&b, "[socksproxy]\nenabled = true\naddress = 127.0.0.1\nport = %d\n", socks)
+	fmt.Fprintf(&b, "[httpproxy]\nenabled = %v\naddress = 127.0.0.1\nport = %d\n", conf.Outproxy != "", web)
+	if conf.Outproxy != "" {
+		fmt.Fprintf(&b, "outproxy = %s\n", conf.Outproxy)
+	}
+	cf, err := handOver(dir, "i2pd.conf", b.String())
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	args := []string{"--conf=" + cf, "--datadir=" + dir, "--tunconf=" + filepath.Join(dir, "none.conf")}
+	for _, d := range []string{"/usr/share/i2pd/certificates", "/var/lib/i2pd/certificates", "/opt/homebrew/share/i2pd/certificates"} {
+		if _, err := os.Stat(d); err == nil {
+			args = append(args, "--certsdir="+d)
+			break
+		}
+	}
+	c, err := startChild(bin, dir, args, childOpts{})
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	l, err := openChild(ctx, c, socks, dir, false)
+	if err != nil {
+		return nil, err
+	}
+	out := &i2pLink{childLink: l.(*childLink)}
+	if conf.Outproxy != "" {
+		if out.web, err = OpenProxy(ctx, fmt.Sprintf("http://127.0.0.1:%d", web), Outbound{}); err != nil {
+			l.Close()
+			return nil, err
+		}
+	}
+	logf("i2p: started; the first pages can take several minutes while it finds peers")
+	return out, nil
+}
+
+// SSHConf is an SSH server used as a way out.
+type SSHConf struct {
+	Host     string `yaml:"host"`
+	Port     int    `yaml:"port"`
+	User     string `yaml:"user"`
+	Identity string `yaml:"identity"` // private key file
+	// KnownHosts pins the server's key. Without it the user's own file is
+	// used. An unknown server is always refused.
+	KnownHosts string `yaml:"known_hosts"`
+	// RunAs is the local account whose SSH keys are used when ID-Spoofer runs
+	// as root and no identity is set.
+	RunAs string `yaml:"run_as"`
+}
+
+var (
+	sshHostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.:-]{0,251}[A-Za-z0-9])?$`)
+	sshUserRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9._-]{0,63}$`)
+)
+
+// Validate checks every value that reaches a command line.
+func (s SSHConf) Validate() error {
+	switch {
+	case !sshHostRe.MatchString(s.Host):
+		return fmt.Errorf("host is not a valid server name")
+	case s.User != "" && !sshUserRe.MatchString(s.User):
+		return fmt.Errorf("user is not a valid account name")
+	case s.Port < 0 || s.Port > 65535:
+		return fmt.Errorf("port must be 1-65535")
+	case s.Identity != "" && !filepath.IsAbs(s.Identity):
+		return fmt.Errorf("identity must be a full path")
+	case s.KnownHosts != "" && !filepath.IsAbs(s.KnownHosts):
+		return fmt.Errorf("known_hosts must be a full path")
+	}
+	return nil
+}
+
+// OpenSSH uses the system's own ssh, so agents, hardware keys and the user's
+// configuration work.
+func OpenSSH(ctx context.Context, s SSHConf, base string, logf Logf) (Link, error) {
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	bin, err := findProgram("ssh")
+	if err != nil {
+		return nil, err
+	}
+	port, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	dir, err := workDir(base, "ssh", s.RunAs)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"-N", "-D", "127.0.0.1:" + strconv.Itoa(port),
+		"-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "StrictHostKeyChecking=yes",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=15", "-o", "ControlPath=none"}
+	for opt, p := range map[string]*string{"IdentityFile": &s.Identity, "UserKnownHostsFile": &s.KnownHosts} {
+		if *p == "" {
+			continue
+		}
+		// Copy the file so the unprivileged child can read it.
+		b, err := os.ReadFile(*p)
+		if err != nil {
+			os.RemoveAll(dir)
+			return nil, err
+		}
+		f, err := handOver(dir, strings.ToLower(opt), string(b))
+		if err != nil {
+			os.RemoveAll(dir)
+			return nil, err
+		}
+		args = append(args, "-o", opt+"="+f)
+		if opt == "IdentityFile" {
+			args = append(args, "-o", "IdentitiesOnly=yes")
+		}
+	}
+	if s.Port != 0 {
+		args = append(args, "-p", strconv.Itoa(s.Port))
+	}
+	if s.User != "" {
+		args = append(args, "-l", s.User)
+	}
+	env := []string{}
+	for _, k := range []string{"SSH_AUTH_SOCK", "USER", "LOGNAME"} {
+		if v := os.Getenv(k); v != "" && os.Geteuid() != 0 {
+			env = append(env, k+"="+v)
+		}
+	}
+	if s.Identity == "" {
+		if h := homeOf(s.RunAs); h != "" {
+			env = append(env, "HOME="+h)
+		}
+	}
+	c, err := startChild(bin, dir, append(args, "--", s.Host), childOpts{User: s.RunAs, Env: env})
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	return openChild(ctx, c, port, dir, false)
+}
+
+// hysteriaConf takes a user's Hysteria2 client config and leaves only a SOCKS
+// port as its local side.
+func hysteriaConf(body string, port int) (string, error) {
+	var m map[string]any
+	if err := yaml.Unmarshal([]byte(body), &m); err != nil {
+		return "", fmt.Errorf("the Hysteria config is not valid YAML")
+	}
+	if s, _ := m["server"].(string); s == "" {
+		return "", fmt.Errorf("the Hysteria config needs a server")
+	}
+	for _, k := range []string{"http", "tcpForwarding", "udpForwarding", "tcpTProxy", "udpTProxy", "tcpRedirect", "tun"} {
+		delete(m, k)
+	}
+	m["socks5"] = map[string]any{"listen": fmt.Sprintf("127.0.0.1:%d", port)}
+	b, err := yaml.Marshal(m)
+	return string(b), err
+}
+
+// OpenHysteria starts the Hysteria2 client.
+func OpenHysteria(ctx context.Context, body, base string, logf Logf) (Link, error) {
+	bin, err := findProgram("hysteria", "hysteria2")
+	if err != nil {
+		return nil, err
+	}
+	port, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	conf, err := hysteriaConf(body, port)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := workDir(base, "hysteria", "")
+	if err != nil {
+		return nil, err
+	}
+	f, err := handOver(dir, "client.yaml", conf)
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	c, err := startChild(bin, dir, []string{"client", "-c", f, "--disable-update-check"}, childOpts{})
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	return openChild(ctx, c, port, dir, true)
+}
+
+func homeOf(name string) string {
+	if os.Geteuid() != 0 {
+		h, _ := os.UserHomeDir()
+		return h
+	}
+	if name == "" {
+		return ""
+	}
+	return lookupHome(name)
+}

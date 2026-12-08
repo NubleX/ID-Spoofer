@@ -51,5 +51,38 @@ jobs:
         with:
           go-version-file: idspoof/go.mod
           cache-dependency-path: idspoof/go.sum
-      - run: sudo apt-get install -y -q nftables iptables iproute2
+      - run: sudo apt-get install -y -q nftables iptables iproute2 openssh-server openssh-client
       - run: sudo env "PATH=$PATH" test/netns.sh
+
+  live:
+    # The real Tor and I2P networks. They can be slow or down, so a failure
+    # here is a warning and does not fail the run.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: idspoof
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: idspoof/go.mod
+          cache-dependency-path: idspoof/go.sum
+      - run: sudo apt-get install -y -q tor i2pd curl && sudo systemctl stop tor i2pd || true
+      - run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/idspoof" ./cmd/idspoof
+      - name: Tor
+        run: |
+          "$RUNNER_TEMP/idspoof" vpn up tor --mode proxy
+          curl -sS --max-time 60 --retry 3 --retry-all-errors -x socks5h://127.0.0.1:11080 https://check.torproject.org/api/ip | tee /dev/stderr | grep '"IsTor":true'
+          "$RUNNER_TEMP/idspoof" vpn down
+      - name: I2P
+        run: |
+          "$RUNNER_TEMP/idspoof" vpn up i2p --mode proxy
+          for n in $(seq 20); do
+            if curl -sS --max-time 40 -o /dev/null -w '%{http_code}\n' -x socks5h://127.0.0.1:11080 http://i2p-projekt.i2p/ | tee /dev/stderr | grep 200; then exit 0; fi
+            sleep 15
+          done
+          exit 1

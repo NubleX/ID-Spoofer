@@ -64,7 +64,7 @@ exec \$b switch_root /new /bin/bash -c '
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 mount -t cgroup2 cgroup2 /sys/fs/cgroup 2>/dev/null
 ip link set lo up
-$T/job; echo "VMEXIT:\$?"; sync; echo o >/proc/sysrq-trigger; sleep 5'
+$T/job; echo "VMEXIT:\$?"; sync; echo o >/proc/sysrq-trigger; while :; do :; done'
 EOI
 chmod +x "$T/i/init"
 (cd "$T/i" && find . | cpio -o -H newc --quiet | gzip -1) >"$T/initrd"

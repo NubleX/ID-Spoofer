@@ -1,12 +1,13 @@
 package profile
 
 import (
+	"bytes"
 	"encoding/base64"
 	"strings"
 	"testing"
 )
 
-var testKey = base64.StdEncoding.EncodeToString(make([]byte, 32))
+var testKey = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{8}, 32))
 
 // sampleValues returns plausible answers for every field of a preset.
 func sampleValues(p Preset) map[string]string {
@@ -45,14 +46,9 @@ func TestEveryPresetRendersAndValidates(t *testing.T) {
 }
 
 func TestPresetsForCoversTunnels(t *testing.T) {
-	for _, tun := range []string{"tun2socks", "wireguard", "lwo", "shadowsocks", "quic", "tor-over-vpn", "vpn-over-tor"} {
+	for _, tun := range []string{"tun2socks", "wireguard", "shadowsocks", "quic", "tor-over-vpn", "ssh", "tor", "i2p"} {
 		if len(PresetsFor(tun)) == 0 {
 			t.Errorf("no preset for %s", tun)
-		}
-	}
-	for _, tun := range []string{"tor", "i2p"} {
-		if len(PresetsFor(tun)) != 0 {
-			t.Errorf("%s needs no config but has presets", tun)
 		}
 	}
 	if n := len(PresetsFor("tun2socks")); n < 6 {

@@ -25,43 +25,40 @@ var tunnelItems = []checkItem{
 	{
 		label: "Tor", opKey: "tunnel-tor", group: "tunnel",
 		descTitle:   "Tor Network",
-		description: "Routes all traffic through Tor\n(3-hop onion routing).\n\n\u2022 Transparent proxy via iptables\n  or SOCKS5 on 127.0.0.1:9050\n\u2022 High anonymity, moderate speed\n\nRequires: tor binary",
+		description: "Three volunteer relays, free, no account.\n\n\u2022 Slow; TCP only\n\u2022 Some sites block it\n\u2022 Bridges and exit country optional\n\nRequires: tor",
 	},
 	{
 		label: "WireGuard", opKey: "tunnel-wireguard", group: "tunnel",
 		descTitle:   "WireGuard VPN",
-		description: "Fast kernel-level VPN tunnel.\n\n\u2022 ChaCha20 + Poly1305 encryption\n\u2022 Minimal attack surface\n\nRequires: wg-quick binary\nUse --tunnel-config for .conf",
+		description: "Fast and built in: no wg-quick needed.\n\n\u2022 Your own exit, or any provider's .conf\n\u2022 Commands in the file are never run\n\nPress p to paste a .conf",
+	},
+	{
+		label: "SSH", opKey: "tunnel-ssh", group: "tunnel",
+		descTitle:   "SSH server as the way out",
+		description: "Any server you can log in to.\n\n\u2022 TCP only\n\u2022 Works where UDP is blocked\n\u2022 Unknown host keys are refused\n\nRequires: ssh",
 	},
 	{
 		label: "I2P / PurpleI2P", opKey: "tunnel-i2p", group: "tunnel",
 		descTitle:   "I2P Anonymity Network",
-		description: "Garlic routing network.\n\n\u2022 SOCKS5 on 127.0.0.1:4447\n\u2022 HTTP proxy on 127.0.0.1:4444\n\u2022 Designed for hidden services\n\nRequires: i2pd binary",
+		description: "Reaches .i2p sites. The normal web only\nthrough a volunteer outproxy.\n\n\u2022 Slow; minutes to find peers\n\nRequires: i2pd",
 	},
 	{
 		label: "Shadowsocks", opKey: "tunnel-shadowsocks", group: "tunnel",
 		descTitle:   "Shadowsocks Proxy",
-		description: "AEAD encrypted proxy.\n\n\u2022 Looks like normal HTTPS\n\u2022 Defeats DPI censorship\n\u2022 Transparent or SOCKS5 mode\n\nRequires: sslocal binary\nUse --tunnel-config for JSON",
+		description: "Encrypted proxy, built in.\n\n\u2022 Hard to tell from random data\n\u2022 TCP and UDP",
 	},
 	{
 		label: "QUIC Tunnel", opKey: "tunnel-quic", group: "tunnel",
 		descTitle:   "QUIC-based Tunnel",
-		description: "UDP-based encrypted tunnel\n(Hysteria2).\n\n\u2022 Anti-DPI obfuscation\n\u2022 Brutal congestion control\n\nRequires: hysteria2 binary\nUse --tunnel-config for YAML",
+		description: "Hysteria2 over UDP, good on lossy lines.\n\nRequires: hysteria",
 	},
-	{
-		label: "LWO (WireGuard Obfs)", opKey: "tunnel-lwo", group: "tunnel",
-		descTitle:   "Lightweight WG Obfuscation",
-		description: "WireGuard with header obfuscation\n(Mullvad-compatible).\n\n\u2022 Defeats WireGuard DPI blocks\n\u2022 Minimal overhead (~0.01ms)\n\nRequires: wg binary + obfuscation\ncapable endpoint",
-	},
+
 	{
 		label: "Tor over VPN", opKey: "tunnel-tor-over-vpn", group: "tunnel",
 		descTitle:   "Tor over VPN",
-		description: "VPN first, then Tor through it.\n\nISP sees: VPN traffic only\nVPN sees: Tor entry node\nTor sees: VPN exit IP\n\nRequires: wg-quick + tor",
+		description: "VPN first, then Tor inside it.\n\nNetwork sees: the VPN\nVPN sees:     Tor traffic\nSites see:    a Tor exit\n\nRequires: tor and a WireGuard .conf",
 	},
-	{
-		label: "VPN over Tor", opKey: "tunnel-vpn-over-tor", group: "tunnel",
-		descTitle:   "VPN over Tor",
-		description: "Tor first, then VPN through Tor.\n\nISP sees: Tor traffic only\nTor exit sees: VPN handshake\nVPN server never learns real IP\n\nRequires: tor + wg-quick",
-	},
+
 	{
 		label: "tun2socks (embedded)", opKey: "tunnel-tun2socks", group: "tunnel",
 		descTitle:   "tun2socks — raw packet pivot",
@@ -367,7 +364,7 @@ func (m tunnelModel) View(width int) string {
 	}
 	if focused.opKey != "tunnel-none" {
 		proto := strings.TrimPrefix(focused.opKey, "tunnel-")
-		if proto == "tun2socks" {
+		if proto == "tun2socks" || proto == "wireguard" || proto == "shadowsocks" {
 			rightLines = append(rightLines, "", sOK.Render("✓ Built in, no binary needed"))
 		} else if a, ok := m.avail[proto]; ok && a {
 			rightLines = append(rightLines, "", sOK.Render("✓ Binary found in PATH"))

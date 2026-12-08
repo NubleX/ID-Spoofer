@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -16,7 +17,7 @@ import (
 
 func main() {
 	if len(os.Args) < 3 {
-		fmt.Fprintln(os.Stderr, "usage: netprobe http|dns ADDR | get URL | lookup SERVER NAME | wait ADDR TIMEOUT")
+		fmt.Fprintln(os.Stderr, "usage: netprobe http|dns ADDR | get URL [SOCKS] | lookup SERVER NAME | wait ADDR TIMEOUT")
 		os.Exit(2)
 	}
 	if err := run(os.Args[1], os.Args[2:]); err != nil {
@@ -36,7 +37,11 @@ func run(verb string, a []string) error {
 	case "dns":
 		return serveDNS(a[0])
 	case "get":
-		c := http.Client{Timeout: 5 * time.Second}
+		tr := &http.Transport{}
+		if len(a) > 1 { // through a SOCKS5 port
+			tr.Proxy = http.ProxyURL(&url.URL{Scheme: "socks5h", Host: a[1]})
+		}
+		c := http.Client{Timeout: 5 * time.Second, Transport: tr}
 		resp, err := c.Get(a[0])
 		if err != nil {
 			return err

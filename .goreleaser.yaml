@@ -25,6 +25,22 @@ builds:
       - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.Version={{.Version}}
       - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.Commit={{.Commit}}
       - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.BuildDate={{.Date}}
+  # For Termux on a phone: `idspoof exit deploy` looks for this one.
+  - id: idspoof-android
+    main: ./cmd/idspoof
+    dir: idspoof
+    binary: idspoof
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - android
+    goarch:
+      - arm64
+    ldflags:
+      - -s -w
+      - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.Version={{.Version}}
+      - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.Commit={{.Commit}}
+      - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.BuildDate={{.Date}}
 
 archives:
   - id: default

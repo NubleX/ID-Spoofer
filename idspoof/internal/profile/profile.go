@@ -22,6 +22,7 @@ import (
 
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/secure"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/tunnel"
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/vpn"
 )
 
 // MaxBody caps a pasted or generated config file.
@@ -63,7 +64,7 @@ func ValidName(s string) bool { return nameRe.MatchString(s) }
 
 func ext(tunnelName string) string {
 	switch tunnelName {
-	case "wireguard", "lwo", "tor-over-vpn", "vpn-over-tor":
+	case "wireguard", "tor-over-vpn":
 		return "conf"
 	case "shadowsocks":
 		return "json"
@@ -192,7 +193,7 @@ func writeAtomic(path string, data []byte) error {
 // ValidateBody sanity-checks a config body for the given tunnel. It cannot
 // prove the config works, only that it is the right shape and size.
 func ValidateBody(tunnelName, body string) error {
-	if strings.TrimSpace(body) == "" {
+	if strings.TrimSpace(body) == "" && NeedsConfig(tunnelName) {
 		return fmt.Errorf("config is empty")
 	}
 	if len(body) > MaxBody {
@@ -206,6 +207,7 @@ func ValidateBody(tunnelName, body string) error {
 		if !strings.Contains(body, "[Interface]") {
 			return fmt.Errorf("WireGuard config needs an [Interface] section")
 		}
+		return vpn.Check(tunnelName, body)
 	case "json":
 		if !json.Valid([]byte(body)) {
 			return fmt.Errorf("config is not valid JSON")
@@ -220,6 +222,7 @@ func ValidateBody(tunnelName, body string) error {
 				return fmt.Errorf("tun2socks config needs a 'proxy' key")
 			}
 		}
+		return vpn.Check(tunnelName, body)
 	}
 	return nil
 }
