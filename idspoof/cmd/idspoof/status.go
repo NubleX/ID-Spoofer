@@ -1,11 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/netident"
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/takeover"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -16,30 +19,29 @@ var statusCmd = &cobra.Command{
 	RunE:  runStatus,
 }
 
+var statusJSON bool
+
+func init() { statusCmd.Flags().BoolVar(&statusJSON, "json", false, "Print the status as JSON") }
+
 func runStatus(cmd *cobra.Command, args []string) error {
+	rep := buildReport()
+	if statusJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(rep)
+	}
 	fmt.Println(ui.Bold("===== ID-Spoofer Status ====="))
+	fmt.Printf("System hostname: %s  [set by %s]\n", rep.Hostname.Current, rep.Hostname.SetBy)
 
-	// System hostname (read-only, we never change this).
-	fmt.Printf("System hostname: %s %s\n", runCmd("hostname"), ui.Green("[not modified]"))
-
-	// MACs.
 	fmt.Println(ui.Bold("\nNetwork interfaces:"))
-	ifaces := currentMACMap()
-	origMACs, _ := stateM.Get("ORIG_MACS")
-	origMap := parseMACState(origMACs)
-	spoofedMACs, _ := stateM.Get("SPOOFED_MACS")
-	spoofedMap := parseMACState(spoofedMACs)
+	for _, i := range rep.Interfaces {
+		fmt.Printf("  %-12s  current: %-18s  hardware: %-18s  set by %s\n", i.Name, i.MAC, i.Hardware, i.SetBy)
+	}
 
-	for name, mac := range ifaces {
-		orig := origMap[name]
-		changed := ""
-		// A live MAC is marked only when it equals a value we recorded
-		// as spoofed: a stale ORIG_MACS baseline (rotated bridges, a
-		// re-randomized docker) must not read as active spoofing.
-		if sp := spoofedMap[name]; sp != "" && strings.EqualFold(sp, mac) {
-			changed = ui.Yellow("  [spoofed]")
-		}
-		fmt.Printf("  %-12s  current: %-20s  original: %s%s\n", name, mac, orig, changed)
+	if act := takeover.Active(rep.Competing); len(act) > 0 {
+		fmt.Println(ui.Bold("\nAlso controls this machine's identity:"))
+		printFindings(act)
+		fmt.Println("  switch them off with: sudo idspoof takeover")
 	}
 
 	// TCP/IP fingerprint.

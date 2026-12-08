@@ -14,6 +14,3 @@ type Config struct {
 	LogFile  string
 	StateDir string
 }
-
-// DefaultStateDir is the default location for state persistence.
-const DefaultStateDir = "/var/log/idspoof"

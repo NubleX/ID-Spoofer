@@ -10,12 +10,13 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/config"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/profile"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/tunnel"
 )
 
 // DefaultPath is where the boot profile lives.
-const DefaultPath = "/etc/idspoof/boot.yaml"
+var DefaultPath = config.DefaultBootPath
 
 // Config is the boot profile. The zero value does nothing.
 type Config struct {

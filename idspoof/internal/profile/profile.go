@@ -20,6 +20,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/secure"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/tunnel"
 )
 
@@ -48,7 +49,7 @@ type Store struct{ dir string }
 
 // NewStore creates the directory if needed.
 func NewStore(dir string) (*Store, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := secure.MkdirPrivate(dir); err != nil {
 		return nil, fmt.Errorf("creating profile dir: %w", err)
 	}
 	return &Store{dir: dir}, nil

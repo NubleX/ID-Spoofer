@@ -3,6 +3,7 @@ package profile
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -75,7 +76,7 @@ func TestStoreRoundTrip(t *testing.T) {
 	if p.Mode != "transparent" || p.ConfigPath == "" {
 		t.Errorf("defaults not applied: %+v", p)
 	}
-	if fi, err := os.Stat(p.ConfigPath); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(p.ConfigPath); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 		t.Errorf("config file mode: %v %v", fi, err)
 	}
 	list, err := s.List()
