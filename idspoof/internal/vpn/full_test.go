@@ -13,11 +13,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+	"golang.zx2c4.com/wireguard/tun"
 )
 
 func query(t *testing.T, name string, typ dnsmessage.Type) []byte {
@@ -318,3 +320,58 @@ func (l *recordLink) DialContext(_ context.Context, _, a string) (net.Conn, erro
 func (l *recordLink) UDP() bool      { return true }
 func (l *recordLink) Healthy() error { return nil }
 func (l *recordLink) Close() error   { return nil }
+
+func TestKillSwitchTrial(t *testing.T) {
+	arm := func(confirmed bool) (*Runner, *atomic.Bool, func()) {
+		var on atomic.Bool
+		r, err := NewRunner(Job{Profiles: []Profile{{Name: "x", Tunnel: "wireguard"}}, Mode: ModeFull, Kill: true, Confirmed: confirmed}, Env{Logf: t.Logf})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.trial = 100 * time.Millisecond
+		r.block = blocker{on: func(tun.Device) (func(), error) {
+			on.Store(true)
+			return func() { on.Store(false) }, nil
+		}}
+		ctx, cancel := context.WithCancel(context.Background())
+		off, err := r.armKill(ctx, nil)
+		if err != nil || !on.Load() {
+			t.Fatalf("not armed: %v", err)
+		}
+		return r, &on, func() { cancel(); off() }
+	}
+	r, on, end := arm(false)
+	if r.Status().Kill != KillOnTrial {
+		t.Errorf("state %q", r.Status().Kill)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if on.Load() || r.Status().Kill != "" {
+		t.Error("the block stayed without a confirmation")
+	}
+	r.Confirm() // too late
+	time.Sleep(50 * time.Millisecond)
+	if r.Status().Kill != "" {
+		t.Error("a late confirmation counted")
+	}
+	end()
+
+	r, on, end = arm(false)
+	r.Confirm()
+	time.Sleep(300 * time.Millisecond)
+	if !on.Load() || r.Status().Kill != KillOn {
+		t.Error("a confirmed block went away")
+	}
+	if end(); on.Load() {
+		t.Error("the block outlived the session")
+	}
+
+	if r, on, end = arm(true); r.Status().Kill != KillOn {
+		t.Errorf("state %q", r.Status().Kill)
+	}
+	if end(); on.Load() {
+		t.Error("the block outlived the session")
+	}
+	if _, err := NewRunner(Job{Profiles: []Profile{{Name: "x", Tunnel: "wireguard"}}, Kill: true}, Env{}); err == nil {
+		t.Error("a kill switch in proxy mode was accepted")
+	}
+}

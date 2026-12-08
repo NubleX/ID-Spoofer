@@ -79,8 +79,8 @@ func systemSetup(dev string, mtu int) (setup, error) {
 	}
 	down := func(line string) { s.down = append(s.down, command{Args: strings.Fields(line)}) }
 	up(false, fmt.Sprintf("netsh interface ipv4 set address name=%s source=static address=%s mask=255.255.255.255 store=active", dev, tunAddr4))
-	up(false, fmt.Sprintf("netsh interface ipv4 set interface interface=%s metric=1 mtu=%d store=active", dev, mtu))
-	up(true, fmt.Sprintf("netsh interface ipv6 set interface interface=%s metric=1 mtu=%d store=active", dev, mtu))
+	up(false, fmt.Sprintf("netsh interface ipv4 set interface interface=%s metric=1 mtu=%d dadtransmits=0 store=active", dev, mtu))
+	up(true, fmt.Sprintf("netsh interface ipv6 set interface interface=%s metric=1 mtu=%d dadtransmits=0 store=active", dev, mtu))
 	up(true, fmt.Sprintf("netsh interface ipv6 set address interface=%s address=%s/128 store=active", dev, tunAddr6))
 	up(true, fmt.Sprintf("netsh interface ipv4 set dnsservers name=%s source=static address=%s register=none validate=no", dev, tunDNS))
 	// Two halves are more specific than the default route, which stays.

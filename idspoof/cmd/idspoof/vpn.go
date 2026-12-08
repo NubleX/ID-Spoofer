@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
@@ -64,6 +66,8 @@ var vpnOpts struct {
 	dns    string
 	shape  string
 	with   []string
+	kill   bool
+	yes    bool
 	json   bool
 }
 
@@ -74,6 +78,8 @@ func init() {
 	up.Flags().StringVar(&vpnOpts.dns, "dns", "", "DNS in full mode: an https:// address or an IP (default "+vpn.DefaultDNS+")")
 	up.Flags().StringVar(&vpnOpts.shape, "persona", "", "Look like this system to the far side (full mode with WireGuard; default: the active persona)")
 	up.Flags().StringSliceVar(&vpnOpts.with, "with", nil, "Also run tor and/or i2p, for .onion and .i2p sites")
+	up.Flags().BoolVar(&vpnOpts.kill, "kill-switch", false, "Block everything that does not use the connection (full mode)")
+	up.Flags().BoolVar(&vpnOpts.yes, "yes", false, "Keep the kill switch without asking")
 	down := &cobra.Command{Use: "down", Short: "Disconnect", Args: cobra.NoArgs, RunE: runVPNDown, SilenceUsage: true}
 	st := &cobra.Command{Use: "status", Short: "Show the connection", Args: cobra.NoArgs, RunE: runVPNStatus, SilenceUsage: true}
 	st.Flags().BoolVar(&vpnOpts.json, "json", false, "Print as JSON")
@@ -191,10 +197,13 @@ func runVPNUp(cmd *cobra.Command, args []string) error {
 	if shape == "" && mode == vpn.ModeFull {
 		shape, _ = stateM.Get("PERSONA_TYPE")
 	}
+	if vpnOpts.kill && !vpnOpts.yes && !interactive() {
+		return errors.New("the kill switch needs someone to confirm it; add --yes to keep it without asking")
+	}
 	if !cfg.Quiet {
 		fmt.Printf("Connecting (%s mode)...\n", mode)
 	}
-	st, err := vpn.Start(cfg.StateDir, vpn.Job{Profiles: profs, Mode: mode, Listen: vpnOpts.listen, DNS: vpnOpts.dns, With: vpnOpts.with, Persona: shape})
+	st, err := vpn.Start(cfg.StateDir, vpn.Job{Profiles: profs, Mode: mode, Listen: vpnOpts.listen, DNS: vpnOpts.dns, With: vpnOpts.with, Persona: shape, Kill: vpnOpts.kill, Confirmed: vpnOpts.yes})
 	if err != nil {
 		return err
 	}
@@ -202,6 +211,47 @@ func runVPNUp(cmd *cobra.Command, args []string) error {
 	stateM.Set("TUNNEL_MODE", map[string]string{vpn.ModeProxy: string(tunnel.ModeSocks), vpn.ModeFull: string(tunnel.ModeTransparent)}[mode])
 	logger.Info("vpn connected", "profile", st.Profile, "type", st.Tunnel, "mode", st.Mode)
 	printVPN(st)
+	if st.Kill == vpn.KillOnTrial {
+		return confirmKill()
+	}
+	return nil
+}
+
+// interactive reports whether a person can answer a question here.
+func interactive() bool {
+	return isatty.IsTerminal(os.Stdin.Fd()) || isatty.IsCygwinTerminal(os.Stdin.Fd())
+}
+
+// confirmKill asks whether the machine is still usable. No answer means no.
+func confirmKill() error {
+	fmt.Printf("\nThe kill switch is on. Check that you still have what you need.\nKeep it? It goes away in %d seconds otherwise. [y/N] ", int(vpn.KillTrial.Seconds()))
+	answer := make(chan string, 1)
+	go func() {
+		l, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		answer <- strings.ToLower(strings.TrimSpace(l))
+	}()
+	keep := false
+	select {
+	case a := <-answer:
+		keep = a == "y" || a == "yes"
+	case <-time.After(vpn.KillTrial):
+		fmt.Println()
+	}
+	if keep {
+		if err := vpn.Confirm(cfg.StateDir); err != nil {
+			return err
+		}
+		for range 20 {
+			if st, _ := vpn.Current(cfg.StateDir); st.Kill == vpn.KillOn {
+				logger.Info("kill switch on")
+				fmt.Println("The kill switch stays on until `idspoof vpn down` or a reboot.")
+				return nil
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		return errors.New("too late: the kill switch is off again, the connection stays")
+	}
+	fmt.Println("The kill switch goes off again by itself. The connection stays.")
 	return nil
 }
 
@@ -222,6 +272,12 @@ func printVPN(st vpn.Status) {
 	}
 	if st.Persona != "" && st.Tunnel == "wireguard" {
 		fmt.Printf("  packets look like %s; websites see that only if the exit passes them on unchanged\n", st.Persona)
+	}
+	switch st.Kill {
+	case vpn.KillOn:
+		fmt.Println("  kill switch on: nothing gets out any other way, except to the local network")
+	case vpn.KillOnTrial:
+		fmt.Println("  kill switch on trial, not confirmed yet")
 	}
 	if len(st.With) > 0 {
 		fmt.Printf("  next to it: %s\n", strings.Join(st.With, ", "))
@@ -259,6 +315,10 @@ func runVPNStatus(cmd *cobra.Command, args []string) error {
 		return json.NewEncoder(os.Stdout).Encode(st)
 	}
 	if !ok {
+		if vpn.Blocked() {
+			fmt.Println("Not connected, and the kill switch blocks the direct connection.\nConnect with `idspoof vpn up`, or lift the block with `idspoof vpn down`.")
+			return nil
+		}
 		fmt.Println("Not connected.")
 		return nil
 	}

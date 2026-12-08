@@ -17,7 +17,7 @@ import (
 
 func main() {
 	if len(os.Args) < 3 {
-		fmt.Fprintln(os.Stderr, "usage: netprobe http|dns ADDR | get URL [SOCKS] | lookup SERVER NAME [IFACE] | echo ADDR | ping-udp ADDR | dial ADDR | wait ADDR TIMEOUT")
+		fmt.Fprintln(os.Stderr, "usage: netprobe http|dns ADDR | get URL [SOCKS or IFACE] | lookup SERVER NAME [IFACE] | echo ADDR | ping-udp ADDR | dial ADDR | wait ADDR TIMEOUT")
 		os.Exit(2)
 	}
 	if err := run(os.Args[1], os.Args[2:]); err != nil {
@@ -38,7 +38,9 @@ func run(verb string, a []string) error {
 		return serveDNS(a[0])
 	case "get":
 		tr := &http.Transport{}
-		if len(a) > 1 { // through a SOCKS5 port
+		if len(a) > 1 && !strings.Contains(a[1], ":") { // tied to an interface
+			tr.DialContext = (&net.Dialer{Control: onlyInterface(a[1])}).DialContext
+		} else if len(a) > 1 { // through a SOCKS5 port
 			tr.Proxy = http.ProxyURL(&url.URL{Scheme: "socks5h", Host: a[1]})
 		}
 		c := http.Client{Timeout: 5 * time.Second, Transport: tr}

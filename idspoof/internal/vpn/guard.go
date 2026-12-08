@@ -102,6 +102,13 @@ func (g *guard) release() error {
 	}
 }
 
+// disarm ends the guard without undoing anything.
+func (g *guard) disarm() {
+	fmt.Fprintln(g.in, "disarm")
+	g.in.Close()
+	g.cmd.Wait()
+}
+
 // RunGuard is the body of the guard process.
 func RunGuard(in io.Reader, out io.Writer) error {
 	signal.Ignore(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -115,7 +122,9 @@ func RunGuard(in io.Reader, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(out, "ready")
-	io.Copy(io.Discard, r)
+	if rest, _ := io.ReadAll(r); strings.TrimSpace(string(rest)) == "disarm" {
+		return nil
+	}
 	runAll(undo)
 	return nil
 }

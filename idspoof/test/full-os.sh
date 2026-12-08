@@ -5,6 +5,7 @@
 #
 #   test/full-os.sh path/to/idspoof        as root or administrator, with tor on the PATH
 set -uo pipefail
+export IDSPOOF_TRACE=1
 BIN="$1"
 STATE="$(mktemp -d)"
 command -v cygpath >/dev/null && STATE="$(cygpath -m "$STATE")"
@@ -19,8 +20,23 @@ diagnose() {
 	echo "--- session log"; cat "$STATE/vpn.log"
 	case "$(uname -s)" in
 	Darwin) ifconfig | grep -A4 utun; netstat -rn -f inet | head -30; scutil --dns | head -30; scutil --nwi ;;
-	*) ipconfig //all; route print -4; netsh interface ipv4 show interfaces; powershell -NoProfile -Command "Get-DnsClientNrptRule; Resolve-DnsName check.torproject.org" ;;
+	*)
+		curl --version | head -2
+		echo "--- git curl"; curl -sSv --max-time 20 -o /dev/null https://check.torproject.org/api/ip 2>&1 | head -12
+		echo "--- windows curl"; /c/Windows/System32/curl.exe -sSv --max-time 20 https://check.torproject.org/api/ip 2>&1 | head -12
+		echo "--- by address"; /c/Windows/System32/curl.exe -sSv --max-time 20 http://1.1.1.1/ 2>&1 | head -12
+		echo "--- .NET"; powershell -NoProfile -Command "[System.Net.Dns]::GetHostAddresses('check.torproject.org')|% ToString"
+		echo "--- nslookup"; nslookup check.torproject.org
+		echo "--- DNS client"; powershell -NoProfile -Command "Resolve-DnsName check.torproject.org -Type A_AAAA; Get-NetIPAddress -InterfaceAlias idspoof | ft IPAddress,AddressState; Get-NetConnectionProfile"
+		echo "--- session log again"; tail -20 "$STATE/vpn.log"
+		route print -4 | head -30 ;;
 	esac
+}
+crash() {
+	local pid
+	pid="$(vpn status --json | sed 's/.*"pid":\([0-9]*\).*/\1/')"
+	if command -v taskkill >/dev/null; then taskkill //F //PID "$pid"; else kill -9 "$pid"; fi
+	sleep 5
 }
 die() { echo "FAIL: $*"; diagnose; vpn down; exit 1; }
 # Whatever happens, the machine gets its connection back.
@@ -42,9 +58,21 @@ tor false || die "the direct connection did not come back"
 echo "== crash"
 vpn up tor --mode full || die "second up"
 tor true || die "second time"
-pid="$(vpn status --json | sed 's/.*"pid":\([0-9]*\).*/\1/')"
-if command -v taskkill >/dev/null; then taskkill //F //PID "$pid"; else kill -9 "$pid"; fi
-sleep 5
+crash
 tor false || die "a crash leaves the machine without a connection"
+
+echo "== kill switch"
+vpn up tor --mode full --kill-switch --yes || die "up with the kill switch"
+tor true || die "the kill switch blocks the tunnel itself"
+crash
+if [[ "$(uname -s)" == Darwin ]]; then
+	if curl -sS --max-time 10 -o /dev/null http://1.1.1.1/ --interface "$(route -n get default | awk '/interface:/{print $2}')" 2>/dev/null; then
+		echo "note: root's own programs are not blocked on macOS"
+	fi
+	if sudo -u nobody curl -sS --max-time 10 -o /dev/null http://1.1.1.1/ 2>/dev/null; then die "traffic left after a crash"; fi
+	vpn status
+	vpn down || die "lifting the block"
+fi
+tor false || die "the direct connection did not come back"
 kill $GUARD 2>/dev/null
 echo "all good"

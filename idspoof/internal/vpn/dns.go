@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -123,6 +124,36 @@ func (r *resolver) check(ctx context.Context) error {
 	return nil
 }
 
+// lookup4 returns the first IPv4 address of a name.
+func (r *resolver) lookup4(ctx context.Context, host string) (netip.Addr, error) {
+	defer r.reset()
+	n, err := dnsmessage.NewName(strings.TrimSuffix(host, ".") + ".")
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{RecursionDesired: true})
+	b.StartQuestions()
+	b.Question(dnsmessage.Question{Name: n, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET})
+	q, err := b.Finish()
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	out, err := r.exchange(ctx, q)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	var m dnsmessage.Message
+	if err := m.Unpack(out); err != nil {
+		return netip.Addr{}, err
+	}
+	for _, a := range m.Answers {
+		if v, ok := a.Body.(*dnsmessage.AResource); ok {
+			return netip.AddrFrom4(v.A), nil
+		}
+	}
+	return netip.Addr{}, fmt.Errorf("%s has no address", host)
+}
+
 // complain logs a failure, at most every ten seconds and without the name
 // that was looked up.
 func (r *resolver) complain(err error) {
@@ -165,8 +196,25 @@ func localOnly(name string) bool {
 	return false
 }
 
+// Trace logs every DNS query with its name. Off unless IDSPOOF_TRACE is set,
+// because the log is then a list of the sites somebody visited.
+var Trace = os.Getenv("IDSPOOF_TRACE") != ""
+
 // answer handles one query and always returns a reply, or nil for garbage.
 func (r *resolver) answer(ctx context.Context, q []byte) []byte {
+	if !Trace || r.logf == nil {
+		return r.resolve(ctx, q)
+	}
+	start := time.Now()
+	out := r.resolve(ctx, q)
+	var ask, got dnsmessage.Message
+	ask.Unpack(q)
+	err := got.Unpack(out)
+	r.logf("trace: %v -> %v, %d answers, %s, %v", ask.Questions, got.RCode, len(got.Answers), time.Since(start).Round(time.Millisecond), err)
+	return out
+}
+
+func (r *resolver) resolve(ctx context.Context, q []byte) []byte {
 	var p dnsmessage.Parser
 	h, err := p.Start(q)
 	if err != nil || h.Response {

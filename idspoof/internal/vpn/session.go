@@ -52,10 +52,21 @@ func Current(dir string) (Status, bool) {
 	return st, err == nil
 }
 
-// Stop ends the running session and waits until it has cleaned up.
+// Confirm keeps the kill switch of the running session on.
+func Confirm(dir string) error {
+	_, err := ask(dir, "confirm")
+	return err
+}
+
+// Stop ends the running session and waits until it has cleaned up. Without a
+// session it removes a kill switch that a crashed one left.
 func Stop(dir string) (bool, error) {
 	if _, ok := Current(dir); !ok {
 		os.Remove(sockPath(dir))
+		if Blocked() {
+			Unblock()
+			return true, nil
+		}
 		return false, nil
 	}
 	if _, err := ask(dir, "stop"); err != nil && !errors.Is(err, io.EOF) {
@@ -193,8 +204,11 @@ func serveControl(l net.Listener, r *Runner, stop func()) {
 				return
 			}
 			json.NewEncoder(c).Encode(r.Status())
-			if q.Cmd == "stop" {
+			switch q.Cmd {
+			case "stop":
 				stop()
+			case "confirm":
+				r.Confirm()
 			}
 		}()
 	}

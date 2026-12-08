@@ -33,6 +33,9 @@ type Job struct {
 	With []string `json:"with,omitempty"`
 	// Persona shapes the packets of a WireGuard connection in full mode.
 	Persona string `json:"persona,omitempty"`
+	// Kill switches the kill switch on in full mode. Confirmed skips its trial.
+	Kill      bool `json:"kill,omitempty"`
+	Confirmed bool `json:"confirmed,omitempty"`
 }
 
 // States of a session.
@@ -53,6 +56,7 @@ type Status struct {
 	Since   time.Time `json:"since,omitempty"`
 	DNS     string    `json:"dns,omitempty"`
 	Persona string    `json:"persona,omitempty"`
+	Kill    string    `json:"kill,omitempty"`
 	With    []string  `json:"with,omitempty"`
 	Error   string    `json:"error,omitempty"`
 	PID     int       `json:"pid,omitempty"`
@@ -67,6 +71,10 @@ type Runner struct {
 	env  Env
 	t    timing
 	open func(context.Context, Profile, Env) (Link, error)
+
+	block   blocker
+	trial   time.Duration
+	confirm chan struct{}
 
 	names *fakeNames
 	side  map[string]*sideNet // by network: onion, i2p
@@ -90,10 +98,14 @@ func NewRunner(job Job, env Env) (*Runner, error) {
 	if job.Listen == "" {
 		job.Listen = DefaultListen
 	}
+	if job.Kill && job.Mode != ModeFull {
+		return nil, errors.New("the kill switch needs full mode")
+	}
 	if err := CheckDNS(job.DNS); err != nil {
 		return nil, err
 	}
 	r := &Runner{job: job, env: env, open: Open, side: map[string]*sideNet{},
+		block: systemBlocker(), trial: KillTrial, confirm: make(chan struct{}, 1),
 		t:  timing{5 * time.Second, 2 * time.Second, time.Minute},
 		st: Status{State: StateConnecting, Mode: job.Mode, With: job.With, PID: os.Getpid()}}
 	if job.Mode == ModeFull {
@@ -320,6 +332,16 @@ func (r *Runner) Run(ctx context.Context, ready func(error)) error {
 					return err
 				}
 				defer m.Close()
+				if r.job.Kill {
+					off, err := r.armKill(ctx, m.dev)
+					if err != nil {
+						link.Close()
+						err = fmt.Errorf("kill switch: %w", err)
+						ready(err)
+						return err
+					}
+					defer func() { cancel(); off() }()
+				}
 			}
 			for _, s := range r.side {
 				sides.Add(1)

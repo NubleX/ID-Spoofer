@@ -7,6 +7,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func onlyInterface(name string) func(_, _ string, c syscall.RawConn) error {
+	return func(_, _ string, c syscall.RawConn) error {
+		var err error
+		c.Control(func(fd uintptr) { err = unix.BindToDevice(int(fd), name) })
+		return err
+	}
+}
+
 func onInterface(name string) func(_, _ string, c syscall.RawConn) error {
 	return func(_, _ string, c syscall.RawConn) error {
 		i, err := net.InterfaceByName(name)

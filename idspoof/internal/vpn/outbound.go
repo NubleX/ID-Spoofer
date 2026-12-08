@@ -61,6 +61,13 @@ func (o Outbound) lookup(ctx context.Context, host string) ([]netip.Addr, error)
 			addrs, err = a, nil
 		}
 	}
+	if err != nil && o.Bypasses() && ctx.Err() == nil {
+		// A kill switch may block the system's resolver. Ask Quad9 ourselves.
+		spec, _ := parseDNS("")
+		if a, e := newResolver(spec, o.Dial, nil, nil).lookup4(ctx, host); e == nil {
+			addrs, err = []netip.Addr{a}, nil
+		}
+	}
 	if o.names != nil {
 		o.names.mu.Lock()
 		defer o.names.mu.Unlock()
