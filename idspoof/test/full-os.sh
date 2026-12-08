@@ -20,13 +20,16 @@ diagnose() {
 	echo "--- session log"; cat "$STATE/vpn.log"
 	case "$(uname -s)" in
 	Darwin)
-		echo "--- gateway over time"; cat "$STATE/gateway.log"
-		gw="$(netstat -rn -f inet | awk '$1=="default" && $NF ~ /^en/ || $1=="default" && $4 ~ /^en/ {print $2; exit}')"
-		echo "--- gateway $gw now"; arp -an; ping -c 2 -t 4 -b en0 "$gw"
-		echo "--- without our primary service"
-		printf 'remove State:/Network/Service/idspoof/IPv4\nquit\n' | scutil; sleep 25
-		arp -an; ping -c 2 -t 4 -b en0 "$gw"; netstat -rn -f inet | head -12
-		curl -sS --max-time 10 --interface en0 -o /dev/null -w 'direct over en0: %{http_code}\n' http://1.1.1.1/
+		gw="$(netstat -rn -f inet | awk '$1=="default" {for(i=3;i<=NF;i++) if ($i ~ /^en/) {print $2; exit}}')"
+		look() { echo "--- $1"; netstat -rn -f inet | grep -E '^(default|0/1|128.0/1|192.168.64.1 )'; curl -sS --max-time 5 --interface en0 -o /dev/null -w 'direct over en0: %{http_code}\n' http://1.1.1.1/; }
+		look "as it is"
+		echo "--- ARP on the wire"; tail -40 "$STATE/arp.log"
+		arp -n -d "$gw" ifscope en0; arp -n -d "$gw"; sleep 2; look "router's entry deleted"
+		tail -8 "$STATE/arp.log"
+		printf 'remove State:/Network/Service/idspoof/IPv4\nquit\n' | scutil; sleep 22; look "without our primary service"
+		route -q -n delete -inet 0.0.0.0/1 -interface utun4; route -q -n delete -inet 128.0.0.0/1 -interface utun4; sleep 22; look "without our routes"
+		tail -20 "$STATE/arp.log"
+		sysctl net.link.ether.inet | grep -E 'maxtries|llreach|prune|max_age|host_down'
 		ifconfig | grep -A4 utun; netstat -rn -f inet | head -30; scutil --dns | head -30; scutil --nwi ;;
 	*)
 		curl --version | head -2
@@ -52,10 +55,8 @@ die() { echo "FAIL: $*"; diagnose; vpn down; exit 1; }
 GUARD=$!
 
 if [[ "$(uname -s)" == Darwin ]]; then # what happens to the way to the router
-	(while :; do echo "$(date +%T) $(arp -an | grep en0 | tr '\n' ';') $(netstat -rn -f inet | grep -c '^default') default routes"; sleep 2; done >"$STATE/gateway.log" 2>&1) &
-	SAMPLER=$!
-	tcpdump -lni en0 arp >>"$STATE/gateway.log" 2>&1 &
-	trap 'kill $SAMPLER $(jobs -p) 2>/dev/null' EXIT
+	tcpdump -elni en0 arp >"$STATE/arp.log" 2>&1 &
+	trap 'kill $(jobs -p) 2>/dev/null' EXIT
 fi
 
 echo "== before"
