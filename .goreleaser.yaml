@@ -60,6 +60,8 @@ archives:
         info: {mode: 0755}
       - src: idspoof/packaging/systemd/idspoof.service
         dst: packaging/systemd/idspoof.service
+      - src: idspoof/packaging/sysusers/idspoof.conf
+        dst: packaging/sysusers/idspoof.conf
       - src: idspoof/packaging/idspoof.desktop
         dst: packaging/idspoof.desktop
       - src: idspoof/packaging/icons/*.png
@@ -93,9 +95,23 @@ nfpms:
     recommends:
       - iproute2
       - iptables
+      - nftables
+    suggests:
+      - tor
+      - i2pd
     contents:
       - src: idspoof/packaging/systemd/idspoof.service
         dst: /usr/lib/systemd/system/idspoof.service
+        file_info:
+          mode: 0644
+      - src: idspoof/packaging/sysusers/idspoof.conf
+        dst: /usr/lib/sysusers.d/idspoof.conf
+        file_info:
+          mode: 0644
+      - src: idspoof/packaging/apt/99idspoof
+        dst: /etc/apt/apt.conf.d/99idspoof
+        type: config
+        packager: deb
         file_info:
           mode: 0644
       - src: idspoof/packaging/idspoof.desktop

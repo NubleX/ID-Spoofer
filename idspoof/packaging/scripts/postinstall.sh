@@ -1,6 +1,14 @@
 #!/bin/sh
 # Package post-install (deb/rpm): enable the daemon and refresh desktop caches.
 set -e
+# The account for tor, ssh and the like. Without it they run as "nobody".
+if ! getent passwd _idspoof >/dev/null 2>&1; then
+    if command -v systemd-sysusers >/dev/null 2>&1; then
+        systemd-sysusers /usr/lib/sysusers.d/idspoof.conf || true
+    elif command -v useradd >/dev/null 2>&1; then
+        useradd --system --no-create-home --home-dir / --shell /usr/sbin/nologin _idspoof || true
+    fi
+fi
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
     systemctl enable idspoof.service || true

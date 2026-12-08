@@ -68,6 +68,14 @@ install)
     [ -f "$src/tun2socks.example.yaml" ] && install -m 644 "$src/tun2socks.example.yaml" "$doc_dir/examples/"
     [ -f "$src/networkmanager/99-mullvad-ufw" ] && install -m 644 "$src/networkmanager/99-mullvad-ufw" "$doc_dir/examples/"
 
+    if live && ! getent passwd _idspoof >/dev/null 2>&1; then
+        # The account for tor, ssh and the like. Without it they run as "nobody".
+        if command -v systemd-sysusers >/dev/null 2>&1 && [ -f "$src/sysusers/idspoof.conf" ]; then
+            systemd-sysusers "$src/sysusers/idspoof.conf" || true
+        elif command -v useradd >/dev/null 2>&1; then
+            useradd --system --no-create-home --home-dir / --shell /usr/sbin/nologin _idspoof || true
+        fi
+    fi
     if live; then
         command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f "$PREFIX/share/icons/hicolor" || true
         command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$PREFIX/share/applications" || true
