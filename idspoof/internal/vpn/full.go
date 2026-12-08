@@ -32,11 +32,13 @@ type fullMode struct {
 	flows *flows
 	guard *guard
 	logf  Logf
-	wg    sync.WaitGroup
+	// packets returns the current link's packet path, or nil.
+	packets func() *shared
+	wg      sync.WaitGroup
 }
 
-func startFull(f *flows, logf Logf) (*fullMode, error) {
-	dev, err := tun.CreateTUN(tunName, tunMTU)
+func startFull(f *flows, mtu int, packets func() *shared, logf Logf) (*fullMode, error) {
+	dev, err := tun.CreateTUN(tunName, mtu)
 	if err != nil {
 		return nil, fmt.Errorf("creating the network device: %w", tunHint(err))
 	}
@@ -45,12 +47,12 @@ func startFull(f *flows, logf Logf) (*fullMode, error) {
 		dev.Close()
 		return nil, err
 	}
-	p, err := newPipe(tunMTU, f)
+	p, err := newPipe(mtu, f)
 	if err != nil {
 		dev.Close()
 		return nil, err
 	}
-	m := &fullMode{dev: dev, pipe: p, flows: f, logf: logf}
+	m := &fullMode{dev: dev, pipe: p, flows: f, logf: logf, packets: packets}
 	m.wg.Add(3)
 	go func() {
 		defer m.wg.Done()
@@ -60,7 +62,7 @@ func startFull(f *flows, logf Logf) (*fullMode, error) {
 	go m.inbound()
 	go m.outbound()
 
-	s, err := systemSetup(name)
+	s, err := systemSetup(name, mtu)
 	if err != nil {
 		m.Close()
 		return nil, err
@@ -110,10 +112,19 @@ func (m *fullMode) outbound() {
 			return
 		}
 		pkts = pkts[:0]
+		share := m.packets()
 		for i := range got {
-			if sizes[i] > 0 {
-				pkts = append(pkts, bufs[i][:tunHead+sizes[i]])
+			if sizes[i] == 0 {
+				continue
 			}
+			if share != nil {
+				if p, ok := inspect(bufs[i][tunHead : tunHead+sizes[i]]); ok && share.carries(&p) {
+					share.system.CompareAndSwap(nil, &tunWriter{m.dev})
+					share.send(&p)
+					continue
+				}
+			}
+			pkts = append(pkts, bufs[i][:tunHead+sizes[i]])
 		}
 		m.pipe.Write(pkts, tunHead)
 	}

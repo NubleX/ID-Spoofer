@@ -39,6 +39,8 @@ type Conf struct {
 	Endpoint string `yaml:"endpoint"`
 	Port     int    `yaml:"port"`
 	Peers    []Peer `yaml:"peers"`
+	// Kernel: see vpn.ExitConf.
+	Kernel bool `yaml:"kernel,omitempty"`
 }
 
 var (
@@ -96,7 +98,7 @@ func ParseEndpoint(s string) (endpoint string, port int, err error) {
 
 // Init creates the configuration, or updates the endpoint of an existing one
 // while keeping its key and clients.
-func Init(dir, endpoint string) (*Conf, error) {
+func Init(dir, endpoint string, kernel bool) (*Conf, error) {
 	ep, port, err := ParseEndpoint(endpoint)
 	if err != nil {
 		return nil, err
@@ -112,7 +114,7 @@ func Init(dir, endpoint string) (*Conf, error) {
 		}
 		c = &Conf{PrivateKey: priv}
 	}
-	c.Endpoint, c.Port = ep, port
+	c.Endpoint, c.Port, c.Kernel = ep, port, kernel
 	return c, c.Save(dir)
 }
 
@@ -176,7 +178,7 @@ func (c *Conf) ClientConfig(p Peer, private string) (string, error) {
 
 // Engine translates the file for the vpn package.
 func (c *Conf) Engine() (vpn.ExitConf, error) {
-	out := vpn.ExitConf{Port: c.Port}
+	out := vpn.ExitConf{Port: c.Port, Kernel: c.Kernel}
 	key := func(s string) (k [32]byte, err error) {
 		b, err := base64.StdEncoding.DecodeString(s)
 		if err != nil || len(b) != 32 {

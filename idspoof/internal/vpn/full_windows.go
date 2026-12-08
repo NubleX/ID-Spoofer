@@ -10,9 +10,13 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+	"golang.zx2c4.com/wireguard/tun"
 )
 
 const tunName = "idspoof"
+
+// The name Windows shows for the adapter's type.
+func init() { tun.WintunTunnelType = "ID-Spoofer" }
 
 func tunHint(err error) error {
 	if errors.Is(err, windows.ERROR_MOD_NOT_FOUND) || strings.Contains(err.Error(), "wintun.dll") {
@@ -61,7 +65,7 @@ func findUplink() (name string, i4, i6 int) {
 	return "", 0, 0
 }
 
-func systemSetup(dev string) (setup, error) {
+func systemSetup(dev string, mtu int) (setup, error) {
 	if _, err := net.InterfaceByName(dev); err != nil {
 		return setup{}, fmt.Errorf("the network device %s did not appear: %w", dev, err)
 	}
@@ -75,8 +79,8 @@ func systemSetup(dev string) (setup, error) {
 	}
 	down := func(line string) { s.down = append(s.down, command{Args: strings.Fields(line)}) }
 	up(false, fmt.Sprintf("netsh interface ipv4 set address name=%s source=static address=%s mask=255.255.255.255 store=active", dev, tunAddr4))
-	up(false, fmt.Sprintf("netsh interface ipv4 set interface interface=%s metric=1 mtu=%d store=active", dev, tunMTU))
-	up(true, fmt.Sprintf("netsh interface ipv6 set interface interface=%s metric=1 mtu=%d store=active", dev, tunMTU))
+	up(false, fmt.Sprintf("netsh interface ipv4 set interface interface=%s metric=1 mtu=%d store=active", dev, mtu))
+	up(true, fmt.Sprintf("netsh interface ipv6 set interface interface=%s metric=1 mtu=%d store=active", dev, mtu))
 	up(true, fmt.Sprintf("netsh interface ipv6 set address interface=%s address=%s/128 store=active", dev, tunAddr6))
 	up(true, fmt.Sprintf("netsh interface ipv4 set dnsservers name=%s source=static address=%s register=none validate=no", dev, tunDNS))
 	// Two halves are more specific than the default route, which stays.

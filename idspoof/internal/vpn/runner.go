@@ -9,6 +9,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/netident"
 )
 
 // Modes.
@@ -29,6 +31,8 @@ type Job struct {
 	DNS string `json:"dns,omitempty"`
 	// With runs tor or i2p next to the connection, for .onion or .i2p names.
 	With []string `json:"with,omitempty"`
+	// Persona shapes the packets of a WireGuard connection in full mode.
+	Persona string `json:"persona,omitempty"`
 }
 
 // States of a session.
@@ -48,6 +52,7 @@ type Status struct {
 	Listen  string    `json:"listen,omitempty"`
 	Since   time.Time `json:"since,omitempty"`
 	DNS     string    `json:"dns,omitempty"`
+	Persona string    `json:"persona,omitempty"`
 	With    []string  `json:"with,omitempty"`
 	Error   string    `json:"error,omitempty"`
 	PID     int       `json:"pid,omitempty"`
@@ -92,6 +97,15 @@ func NewRunner(job Job, env Env) (*Runner, error) {
 		t:  timing{5 * time.Second, 2 * time.Second, time.Minute},
 		st: Status{State: StateConnecting, Mode: job.Mode, With: job.With, PID: os.Getpid()}}
 	if job.Mode == ModeFull {
+		r.env.Packets = true
+		if job.Persona != "" {
+			w, err := netident.NewRewriter(netident.PersonaType(job.Persona))
+			if err != nil {
+				return nil, err
+			}
+			r.env.persona = w
+			r.st.Persona = job.Persona
+		}
 		r.st.DNS = job.DNS
 		if job.DNS == "" {
 			r.st.DNS = DefaultDNS
@@ -169,6 +183,30 @@ func (r *Runner) Dial(ctx context.Context, network, address string) (net.Conn, e
 		return nil, fmt.Errorf("%s needs %s running next to this connection", host, map[string]string{"onion": "tor", "i2p": "i2p"}[ov])
 	}
 	return l.DialContext(ctx, network, address)
+}
+
+// packets returns the packet path of the current link, if it has one.
+func (r *Runner) packets() *shared {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if l, ok := r.link.(interface{ packets() *shared }); ok {
+		return l.packets()
+	}
+	return nil
+}
+
+// mtu fits every WireGuard profile of this session: the device keeps its size
+// when the connection changes.
+func (r *Runner) mtu() int {
+	m := tunMTU
+	for _, p := range r.job.Profiles {
+		if p.Tunnel == "wireguard" {
+			if c, err := ParseWG(p.Body); err == nil {
+				m = min(m, c.MTU)
+			}
+		}
+	}
+	return max(m, 1280)
 }
 
 // udp reports whether the current link carries UDP.
@@ -262,11 +300,20 @@ func (r *Runner) Run(ctx context.Context, ready func(error)) error {
 				f := newFlows(r.Dial, r.env.Logf)
 				spec, _ := parseDNS(r.job.DNS)
 				dns = newResolver(spec, r.Dial, r.udp, r.names)
+				dns.logf = r.env.Logf
+				if err := dns.check(ctx); err != nil {
+					if overlayOf(r.job.Profiles[n].Tunnel) != "i2p" { // I2P alone reaches no DNS server
+						link.Close()
+						ready(err)
+						return err
+					}
+					r.env.Logf("%v", err)
+				}
 				f.dns = dns
 				f.accept = func(to netip.AddrPort) bool {
 					return to.Port() == 53 || goesOut(to.Addr()) && !fakeNet.Contains(to.Addr()) && r.udp()
 				}
-				m, err := startFull(f, r.env.Logf)
+				m, err := startFull(f, r.mtu(), r.packets, r.env.Logf)
 				if err != nil {
 					link.Close()
 					ready(err)

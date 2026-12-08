@@ -9,7 +9,12 @@ BIN="$1"
 STATE="$(mktemp -d)"
 command -v cygpath >/dev/null && STATE="$(cygpath -m "$STATE")"
 vpn() { "$BIN" --state-dir "$STATE" vpn "$@"; }
-where() { curl -sS --max-time 60 --retry 4 --retry-all-errors https://check.torproject.org/api/ip; }
+tor() { # is the traffic of this machine seen as coming from Tor?
+	local out
+	out="$(curl -sS --max-time 60 --retry 4 --retry-all-errors https://check.torproject.org/api/ip)"
+	echo "$out"
+	[[ "$out" == *"\"IsTor\":$1"* ]]
+}
 diagnose() {
 	echo "--- session log"; cat "$STATE/vpn.log"
 	case "$(uname -s)" in
@@ -23,23 +28,23 @@ die() { echo "FAIL: $*"; diagnose; vpn down; exit 1; }
 GUARD=$!
 
 echo "== before"
-where | grep '"IsTor":false' || { echo "no direct connection to start with"; exit 1; }
+tor false || { echo "no direct connection to start with"; exit 1; }
 
 echo "== full mode"
 vpn up tor --mode full || die "up"
-where | tee /dev/stderr | grep -q '"IsTor":true' || die "traffic does not go through Tor"
+tor true || die "traffic does not go through Tor"
 vpn status
 
 echo "== down"
 vpn down || die "down"
-where | tee /dev/stderr | grep -q '"IsTor":false' || die "the direct connection did not come back"
+tor false || die "the direct connection did not come back"
 
 echo "== crash"
 vpn up tor --mode full || die "second up"
-where | grep -q '"IsTor":true' || die "second time"
+tor true || die "second time"
 pid="$(vpn status --json | sed 's/.*"pid":\([0-9]*\).*/\1/')"
 if command -v taskkill >/dev/null; then taskkill //F //PID "$pid"; else kill -9 "$pid"; fi
 sleep 5
-where | tee /dev/stderr | grep -q '"IsTor":false' || die "a crash leaves the machine without a connection"
+tor false || die "a crash leaves the machine without a connection"
 kill $GUARD 2>/dev/null
 echo "all good"

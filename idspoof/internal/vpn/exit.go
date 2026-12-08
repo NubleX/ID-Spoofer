@@ -10,6 +10,7 @@ import (
 
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
+	"golang.zx2c4.com/wireguard/tun"
 )
 
 // ExitPeer is a client allowed to use an exit.
@@ -29,6 +30,9 @@ type ExitConf struct {
 	// AllowPrivate lets clients reach the exit's own machine and its local
 	// network. Off by default: an exit is a way to the internet.
 	AllowPrivate bool
+	// Kernel forwards the clients' packets instead of opening connections for
+	// them. It needs root on Linux. A persona then reaches the destination.
+	Kernel bool
 
 	dial DialFunc // tests only
 }
@@ -37,6 +41,7 @@ type ExitConf struct {
 type Exit struct {
 	dev   *device.Device
 	flows *flows
+	fwd   *forwarder
 	Port  int
 }
 
@@ -70,12 +75,19 @@ func RunExit(c ExitConf, out Outbound, logf Logf) (*Exit, error) {
 		}
 		return dial(ctx, network, address)
 	}, logf)
-	p, err := newPipe(mtu, f)
+	var p tun.Device
+	var fwd *forwarder
+	var err error
+	if c.Kernel {
+		p, fwd, err = startForwarder(c, mtu)
+	} else {
+		p, err = newPipe(mtu, f)
+	}
 	if err != nil {
 		return nil, err
 	}
 	dev := device.NewDevice(p, conn.NewDefaultBind(), wgLogger(logf))
-	e := &Exit{dev: dev, flows: f, Port: c.Port}
+	e := &Exit{dev: dev, flows: f, fwd: fwd, Port: c.Port}
 	var b strings.Builder
 	fmt.Fprintf(&b, "private_key=%s\nlisten_port=%d\nreplace_peers=true\n", hex.EncodeToString(c.PrivateKey[:]), c.Port)
 	for _, peer := range c.Peers {
@@ -98,6 +110,7 @@ func (e *Exit) Done() <-chan struct{} { return e.dev.Wait() }
 
 // Close stops the exit and every connection through it.
 func (e *Exit) Close() error {
+	e.fwd.Close()
 	e.flows.stop()
 	e.dev.Close()
 	return nil

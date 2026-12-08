@@ -120,6 +120,17 @@ SystemCallArchitectures=native
 WantedBy=multi-user.target
 `
 
+// kernelUnit gives the service what forwarding needs: the right to change the
+// network, the tunnel device and one kernel setting.
+func kernelUnit(u, caps string) string {
+	return strings.NewReplacer(
+		"CapabilityBoundingSet="+caps+"\n", "CapabilityBoundingSet="+strings.TrimSpace(caps+" CAP_NET_ADMIN CAP_NET_RAW")+"\n",
+		"PrivateDevices=yes\n", "DevicePolicy=closed\nDeviceAllow=/dev/net/tun rw\n",
+		"ProtectKernelTunables=yes\n", "",
+		"ProtectSystem=strict\n", "ProtectSystem=full\n",
+	).Replace(u)
+}
+
 func (t Target) run(r Remote, script string, stdin io.Reader) (string, error) {
 	if t.sudo != "" {
 		script = t.sudo + "sh -c " + shQuote(script)
@@ -134,6 +145,7 @@ type Options struct {
 	Endpoint string // host[:port] as clients will use it
 	Client   string // name of this machine on the exit
 	Binary   string // program for the other machine
+	Kernel   bool   // forward packets unchanged; needs root on Linux
 }
 
 // Deployed is the result of Deploy.
@@ -158,6 +170,14 @@ func Deploy(r Remote, t Target, o Options, say func(string)) (*Deployed, error) 
 	if port < 1024 && !(t.Root && t.Systemd) {
 		return nil, errors.New("ports below 1024 need root on the other machine; choose a higher one")
 	}
+	if o.Kernel {
+		if t.OS != "linux" || !t.Root {
+			return nil, errors.New("forwarding packets unchanged needs root on a Linux machine")
+		}
+		if _, err := t.run(r, "command -v nft >/dev/null && command -v ip >/dev/null && test -e /dev/net/tun", nil); err != nil {
+			return nil, errors.New("the other machine needs nftables, iproute2 and /dev/net/tun for this")
+		}
+	}
 	f, err := os.Open(o.Binary)
 	if err != nil {
 		return nil, err
@@ -178,7 +198,11 @@ func Deploy(r Remote, t Target, o Options, say func(string)) (*Deployed, error) 
 		return nil, err
 	}
 	idspoof := fmt.Sprintf("%s --state-dir %s exit ", t.Bin, t.Dir)
-	if _, err := t.run(r, idspoof+"init --endpoint "+ep, nil); err != nil {
+	init := "init --endpoint " + ep
+	if o.Kernel {
+		init += " --kernel"
+	}
+	if _, err := t.run(r, idspoof+init, nil); err != nil {
 		return nil, fmt.Errorf("setting up the exit: %w", err)
 	}
 	conf, err := t.run(r, idspoof+"add-peer "+o.Client+" --replace --public-key "+pub, nil)
@@ -195,6 +219,9 @@ func Deploy(r Remote, t Target, o Options, say func(string)) (*Deployed, error) 
 			caps = "CAP_NET_BIND_SERVICE"
 		}
 		u := fmt.Sprintf(unit, t.Bin, t.Dir, caps, t.Dir)
+		if o.Kernel {
+			u = kernelUnit(u, caps)
+		}
 		script := "set -e; cat > /etc/systemd/system/idspoof-exit.service; systemctl daemon-reload; systemctl enable idspoof-exit; systemctl restart idspoof-exit; sleep 1; systemctl is-active idspoof-exit"
 		if out, err := t.run(r, script, bytes.NewReader([]byte(u))); err != nil {
 			return nil, fmt.Errorf("starting the service: %w %s", err, out)

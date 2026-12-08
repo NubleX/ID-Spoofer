@@ -158,3 +158,26 @@ func run(name string, args ...string) error {
 	}
 	return nil
 }
+
+const nfqueueNum = 42 // Queue number for our NFQUEUE rule.
+
+// installNFQueueRule adds an iptables rule to send outgoing SYN packets
+// through our NFQUEUE for rewriting.
+func installNFQueueRule() error {
+	// Only intercept SYN packets (not SYN+ACK or others) on OUTPUT.
+	// --queue-bypass: if no userspace reader is attached (e.g. during persona
+	// transitions), packets pass through unmodified instead of being dropped.
+	// This prevents Mullvad/VPN kill-switches from seeing dropped packets as leaks.
+	return run("iptables", "-t", "mangle", "-A", chainName,
+		"-p", "tcp", "--tcp-flags", "SYN,ACK,RST", "SYN",
+		"-j", "NFQUEUE", "--queue-num", fmt.Sprintf("%d", nfqueueNum),
+		"--queue-bypass")
+}
+
+// removeNFQueueRule removes the NFQUEUE rule (handled by removeIPTables which
+// flushes the whole chain, but this is available for targeted removal).
+func removeNFQueueRule() {
+	exec.Command("iptables", "-t", "mangle", "-D", chainName,
+		"-p", "tcp", "--tcp-flags", "SYN,ACK,RST", "SYN",
+		"-j", "NFQUEUE", "--queue-num", fmt.Sprintf("%d", nfqueueNum)).Run()
+}

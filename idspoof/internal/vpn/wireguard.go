@@ -22,7 +22,8 @@ const wgDead = 185 * time.Second
 
 type wgLink struct {
 	dev       *device.Device
-	net       *netstack.Net // nil when the device is a real TUN
+	net       *netstack.Net
+	share     *shared // full mode: the system uses the tunnel too
 	endpoints []netip.AddrPort
 }
 
@@ -59,6 +60,10 @@ func startWG(ctx context.Context, c *WGConf, t tun.Device, out Outbound, logf Lo
 // DialWG connects to a WireGuard server without touching the system: the
 // tunnel's network stack lives inside this process.
 func DialWG(ctx context.Context, c *WGConf, out Outbound, logf Logf) (Link, error) {
+	return dialWG(ctx, c, Env{Out: out, Logf: logf})
+}
+
+func dialWG(ctx context.Context, c *WGConf, e Env) (Link, error) {
 	dns := c.DNS
 	if len(dns) == 0 {
 		dns = fallbackDNS
@@ -71,11 +76,16 @@ func DialWG(ctx context.Context, c *WGConf, out Outbound, logf Logf) (Link, erro
 	if err != nil {
 		return nil, fmt.Errorf("creating the network stack: %w", err)
 	}
-	l, err := startWG(ctx, c, t, out, logf)
+	var share *shared
+	if e.Packets {
+		share = newShared(t, c.Addresses, c.MTU, e.persona)
+		t = share
+	}
+	l, err := startWG(ctx, c, t, e.Out, e.Logf)
 	if err != nil {
 		return nil, err
 	}
-	l.net = n
+	l.net, l.share = n, share
 	return l, nil
 }
 
@@ -117,13 +127,13 @@ func (l *wgLink) waitHandshake(ctx context.Context) error {
 }
 
 func (l *wgLink) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	if l.net == nil {
-		return nil, fmt.Errorf("this WireGuard tunnel is routed by the system")
-	}
 	return l.net.DialContext(ctx, network, address)
 }
 
 func (l *wgLink) UDP() bool { return true }
+
+// packets lets full mode hand over the system's packets.
+func (l *wgLink) packets() *shared { return l.share }
 
 func (l *wgLink) Healthy() error {
 	select {

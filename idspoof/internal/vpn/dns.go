@@ -77,6 +77,10 @@ type resolver struct {
 	names *fakeNames
 	http  *http.Client
 	tr    *http.Transport
+	logf  Logf
+
+	mu     sync.Mutex
+	logged time.Time
 }
 
 func newResolver(spec dnsSpec, dial DialFunc, udp func() bool, names *fakeNames) *resolver {
@@ -94,6 +98,40 @@ func newResolver(spec dnsSpec, dial DialFunc, udp func() bool, names *fakeNames)
 		r.http = &http.Client{Transport: r.tr, Timeout: dnsTimeout}
 	}
 	return r
+}
+
+// check asks the server for the root of all names, which every server knows.
+// It runs before the system is changed, so a server that does not answer is
+// an error message and not a machine without DNS.
+func (r *resolver) check(ctx context.Context) error {
+	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 1, RecursionDesired: true})
+	b.StartQuestions()
+	b.Question(dnsmessage.Question{Name: dnsmessage.MustNewName("."), Type: dnsmessage.TypeNS, Class: dnsmessage.ClassINET})
+	q, err := b.Finish()
+	if err != nil {
+		return err
+	}
+	for range 3 {
+		if _, err = r.exchange(ctx, q); err == nil || ctx.Err() != nil {
+			break
+		}
+		r.reset()
+	}
+	if err != nil {
+		return fmt.Errorf("the DNS server does not answer through this connection: %w", err)
+	}
+	return nil
+}
+
+// complain logs a failure, at most every ten seconds and without the name
+// that was looked up.
+func (r *resolver) complain(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.logf != nil && err != nil && time.Since(r.logged) > 10*time.Second {
+		r.logged = time.Now()
+		r.logf("DNS: %v", err)
+	}
 }
 
 // reset drops connections that belong to a link that is gone.
@@ -162,6 +200,7 @@ func (r *resolver) answer(ctx context.Context, q []byte) []byte {
 			break
 		}
 	}
+	r.complain(err)
 	return reply(h, &question, dnsmessage.RCodeServerFailure, netip.Addr{})
 }
 

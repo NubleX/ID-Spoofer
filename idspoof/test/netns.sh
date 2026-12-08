@@ -98,7 +98,7 @@ topology() {
 start_exit() {
 	local d="$WORK/exit"
 	rm -rf "$d"; mkdir -p "$d"
-	in_ns ex idspoof --state-dir "$d" exit init --endpoint 203.0.113.10:51820 >/dev/null
+	in_ns ex idspoof --state-dir "$d" exit init --endpoint 203.0.113.10:51820 ${EXIT_INIT:-} >/dev/null
 	in_ns ex idspoof --state-dir "$d" exit add-peer laptop "$@" >"$WORK/client.conf"
 	in_ns ex idspoof --state-dir "$d" exit run >"$WORK/log/exit" 2>&1 &
 	disown -a

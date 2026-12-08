@@ -18,7 +18,7 @@ func TestPeers(t *testing.T) {
 	if _, err := Load(dir); err == nil {
 		t.Error("loaded a missing config")
 	}
-	c, err := Init(dir, "vpn.example.org")
+	c, err := Init(dir, "vpn.example.org", false)
 	if err != nil || c.Endpoint != "vpn.example.org:51820" {
 		t.Fatalf("%+v %v", c, err)
 	}
@@ -45,7 +45,7 @@ func TestPeers(t *testing.T) {
 	}
 
 	// A second init keeps the key and the clients.
-	c2, err := Init(dir, "192.0.2.7:443")
+	c2, err := Init(dir, "192.0.2.7:443", false)
 	if err != nil || c2.PrivateKey != c.PrivateKey || len(c2.Peers) != 1 || c2.Port != 443 {
 		t.Errorf("re-init: %+v %v", c2, err)
 	}
@@ -64,7 +64,7 @@ func TestPeers(t *testing.T) {
 		}
 	}
 	os.WriteFile(Path(dir), []byte("private_key: [broken"), 0o600)
-	if _, err := Init(dir, "x"); err == nil {
+	if _, err := Init(dir, "x", false); err == nil {
 		t.Error("init replaced a damaged config and its key")
 	}
 }

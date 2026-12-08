@@ -51,7 +51,7 @@ func tunHint(err error) error {
 	return err
 }
 
-func systemSetup(dev string) (setup, error) {
+func systemSetup(dev string, mtu int) (setup, error) {
 	for _, p := range []string{"ip", "nft"} {
 		if _, err := exec.LookPath(p); err != nil {
 			return setup{}, fmt.Errorf("full mode needs the program %s (packages iproute2 and nftables)", p)
@@ -69,7 +69,7 @@ func systemSetup(dev string) (setup, error) {
 	// Replies to redirected DNS queries carry the router's address, which a
 	// strict check would not expect on this device.
 	up("sysctl -q -w net.ipv4.conf." + dev + ".rp_filter=2")
-	up("ip link set dev " + dev + " up")
+	up(fmt.Sprintf("ip link set dev %s mtu %d up", dev, mtu))
 
 	for _, f := range families {
 		nets, src := localNets4, tunAddr4.String()

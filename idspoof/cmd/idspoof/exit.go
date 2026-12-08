@@ -47,12 +47,12 @@ On the exit itself:
 var exitOpts struct {
 	endpoint, publicKey, binary, name, client string
 	port, sshPort                             int
-	replace, noFallback                       bool
+	replace, noFallback, kernel               bool
 }
 
 func init() {
 	ini := &cobra.Command{Use: "init", Short: "Make this machine an exit", Args: cobra.NoArgs, SilenceUsage: true, RunE: func(*cobra.Command, []string) error {
-		c, err := exitnode.Init(cfg.StateDir, exitOpts.endpoint)
+		c, err := exitnode.Init(cfg.StateDir, exitOpts.endpoint, exitOpts.kernel)
 		if err != nil {
 			return err
 		}
@@ -98,6 +98,9 @@ func init() {
 	dep.Flags().StringVar(&exitOpts.name, "name", "", "Name of the saved profile (default: the host)")
 	dep.Flags().StringVar(&exitOpts.client, "client", "", "Name of this machine on the exit (default: laptop)")
 	dep.Flags().BoolVar(&exitOpts.noFallback, "no-ssh-fallback", false, "Do not add a key for the SSH fallback profile")
+	for _, c := range []*cobra.Command{ini, dep} {
+		c.Flags().BoolVar(&exitOpts.kernel, "kernel", false, "Forward packets unchanged, so a persona reaches the destination (Linux exit with root)")
+	}
 	rem := &cobra.Command{Use: "remove <[user@]host>", Short: "Uninstall an exit installed with deploy", Args: cobra.ExactArgs(1), SilenceUsage: true, RunE: runRemove}
 	for _, c := range []*cobra.Command{dep, rem} {
 		c.Flags().IntVarP(&exitOpts.sshPort, "ssh-port", "p", 0, "SSH port (default: from your SSH config)")
@@ -261,7 +264,7 @@ func runDeploy(_ *cobra.Command, a []string) error {
 	if client == "" {
 		client = "laptop"
 	}
-	d, err := exitnode.Deploy(r, t, exitnode.Options{Endpoint: ep, Client: client, Binary: bin}, say)
+	d, err := exitnode.Deploy(r, t, exitnode.Options{Endpoint: ep, Client: client, Binary: bin, Kernel: exitOpts.kernel}, say)
 	if err != nil {
 		return err
 	}

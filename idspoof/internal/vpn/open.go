@@ -22,6 +22,9 @@ type Env struct {
 	Via  DialFunc // set: external programs must go out this way
 	Base string   // directory for the files of external programs
 	Logf Logf
+	// Packets lets a WireGuard link carry the system's packets as they are.
+	Packets bool
+	persona rewriter
 }
 
 // kind describes a connection type.
@@ -81,7 +84,7 @@ func openWG(ctx context.Context, p Profile, e Env) (Link, error) {
 	if err != nil {
 		return nil, err
 	}
-	return DialWG(ctx, c, e.Out, e.Logf)
+	return dialWG(ctx, c, e)
 }
 
 // Supported reports whether a tunnel name can be opened.
@@ -171,6 +174,7 @@ func (s *stacked) Close() error {
 // openTorOverVPN gives Tor the VPN as its only way out, so the network sees
 // the VPN and the VPN sees Tor.
 func openTorOverVPN(ctx context.Context, p Profile, e Env) (Link, error) {
+	e.Packets = false // everything must pass through Tor
 	under, err := openWG(ctx, p, e)
 	if err != nil {
 		return nil, fmt.Errorf("VPN layer: %w", err)

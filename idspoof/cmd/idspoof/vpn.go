@@ -62,6 +62,7 @@ var vpnOpts struct {
 	listen string
 	name   string
 	dns    string
+	shape  string
 	with   []string
 	json   bool
 }
@@ -71,6 +72,7 @@ func init() {
 	up.Flags().StringVar(&vpnOpts.mode, "mode", "", "proxy or full")
 	up.Flags().StringVar(&vpnOpts.listen, "listen", vpn.DefaultListen, "SOCKS5 address (loopback only)")
 	up.Flags().StringVar(&vpnOpts.dns, "dns", "", "DNS in full mode: an https:// address or an IP (default "+vpn.DefaultDNS+")")
+	up.Flags().StringVar(&vpnOpts.shape, "persona", "", "Look like this system to the far side (full mode with WireGuard; default: the active persona)")
 	up.Flags().StringSliceVar(&vpnOpts.with, "with", nil, "Also run tor and/or i2p, for .onion and .i2p sites")
 	down := &cobra.Command{Use: "down", Short: "Disconnect", Args: cobra.NoArgs, RunE: runVPNDown, SilenceUsage: true}
 	st := &cobra.Command{Use: "status", Short: "Show the connection", Args: cobra.NoArgs, RunE: runVPNStatus, SilenceUsage: true}
@@ -185,10 +187,14 @@ func runVPNUp(cmd *cobra.Command, args []string) error {
 	if mode == vpn.ModeFull && !root {
 		return errors.New("full mode changes the system's routes and needs root; use sudo, or --mode proxy")
 	}
+	shape := vpnOpts.shape
+	if shape == "" && mode == vpn.ModeFull {
+		shape, _ = stateM.Get("PERSONA_TYPE")
+	}
 	if !cfg.Quiet {
 		fmt.Printf("Connecting (%s mode)...\n", mode)
 	}
-	st, err := vpn.Start(cfg.StateDir, vpn.Job{Profiles: profs, Mode: mode, Listen: vpnOpts.listen, DNS: vpnOpts.dns, With: vpnOpts.with})
+	st, err := vpn.Start(cfg.StateDir, vpn.Job{Profiles: profs, Mode: mode, Listen: vpnOpts.listen, DNS: vpnOpts.dns, With: vpnOpts.with, Persona: shape})
 	if err != nil {
 		return err
 	}
@@ -213,6 +219,9 @@ func printVPN(st vpn.Status) {
 		if st.State != vpn.StateUp {
 			fmt.Println("  until it is back nothing gets out; `idspoof vpn down` returns to the direct connection")
 		}
+	}
+	if st.Persona != "" && st.Tunnel == "wireguard" {
+		fmt.Printf("  packets look like %s; websites see that only if the exit passes them on unchanged\n", st.Persona)
 	}
 	if len(st.With) > 0 {
 		fmt.Printf("  next to it: %s\n", strings.Join(st.With, ", "))

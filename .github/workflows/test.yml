@@ -51,7 +51,7 @@ jobs:
         with:
           go-version-file: idspoof/go.mod
           cache-dependency-path: idspoof/go.sum
-      - run: sudo apt-get update -q && sudo apt-get install -y -q nftables iptables iproute2 openssh-server openssh-client
+      - run: sudo apt-get update -q && sudo apt-get install -y -q nftables iptables iproute2 openssh-server openssh-client tcpdump
       - run: sudo env "PATH=$PATH" test/netns.sh
 
   live:

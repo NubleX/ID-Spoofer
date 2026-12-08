@@ -34,12 +34,12 @@ func findUplink() (name string, i4, i6 int) {
 	return name, i.Index, i.Index
 }
 
-func systemSetup(dev string) (setup, error) {
+func systemSetup(dev string, mtu int) (setup, error) {
 	var s setup
 	up := func(may bool, line string) {
 		s.up = append(s.up, command{Args: strings.Fields(line), MayFail: may})
 	}
-	up(false, fmt.Sprintf("/sbin/ifconfig %s inet %s %s netmask 255.255.255.255 mtu %d up", dev, tunAddr4, tunAddr4, tunMTU))
+	up(false, fmt.Sprintf("/sbin/ifconfig %s inet %s %s netmask 255.255.255.255 mtu %d up", dev, tunAddr4, tunAddr4, mtu))
 	up(true, fmt.Sprintf("/sbin/ifconfig %s inet6 %s prefixlen 128", dev, tunAddr6))
 	// Two halves are more specific than the default route, which stays.
 	for _, n := range []string{"0.0.0.0/1", "128.0.0.0/1"} {
