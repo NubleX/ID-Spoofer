@@ -1,0 +1,55 @@
+name: Test
+
+on:
+  push:
+    branches: ['dev.*', master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: idspoof
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: idspoof/go.mod
+          cache-dependency-path: idspoof/go.sum
+      - run: go vet ./...
+      - run: go test ${{ runner.os != 'Windows' && '-race' || '' }} ./...
+      - run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/idspoof" ./cmd/idspoof && "$RUNNER_TEMP/idspoof" version
+
+  network:
+    # The client, router, exit and "internet" as namespaces, as real root.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: idspoof
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: idspoof/go.mod
+          cache-dependency-path: idspoof/go.sum
+      - run: sudo apt-get install -y -q nftables iptables iproute2
+      - run: sudo env "PATH=$PATH" test/netns.sh
