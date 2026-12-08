@@ -51,6 +51,27 @@ func asAccount(account, script, dir, in string) error {
 	return nil
 }
 
+// i2pPidFile returns the only place where a confined i2pd of the system may
+// lock its PID file, or "" for the default.
+func i2pPidFile(account string) (string, error) {
+	if account == "" {
+		return "", nil
+	}
+	u, err := user.Lookup(account)
+	if err != nil {
+		return "", err
+	}
+	uid, gid, err := ids(u)
+	if err != nil {
+		return "", err
+	}
+	const dir = "/run/i2pd"
+	if err := os.Mkdir(dir, 0o755); err != nil && !os.IsExist(err) {
+		return "", err
+	}
+	return filepath.Join(dir, "i2pd.pid"), os.Lchown(dir, uid, gid)
+}
+
 // i2pFiles writes the configuration and returns what to do at the end.
 func i2pFiles(conf string) (dir, account string, done func(), err error) {
 	dir, account = i2pPlace()

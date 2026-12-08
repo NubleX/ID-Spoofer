@@ -206,6 +206,14 @@ func OpenI2P(ctx context.Context, conf I2PConf, e Env) (Link, error) {
 	}
 	cf := filepath.Join(dir, "i2pd.conf")
 	args := []string{"--conf=" + cf, "--datadir=" + dir, "--tunconf=" + filepath.Join(dir, "none.conf")}
+	pid, err := i2pPidFile(account)
+	if err != nil {
+		res.Close()
+		return nil, err
+	}
+	if pid != "" {
+		args = append(args, "--pidfile="+pid)
+	}
 	for _, d := range []string{"/usr/share/i2pd/certificates", "/var/lib/i2pd/certificates", "/opt/homebrew/share/i2pd/certificates"} {
 		if _, err := os.Stat(d); err == nil {
 			args = append(args, "--certsdir="+d)
@@ -219,6 +227,9 @@ func OpenI2P(ctx context.Context, conf I2PConf, e Env) (Link, error) {
 	}
 	l, err := openChild(ctx, c, socks, res, false)
 	if err != nil {
+		if strings.Contains(err.Error(), "pid file") {
+			err = fmt.Errorf("%w; the system's own i2pd is probably running: sudo systemctl disable --now i2pd", err)
+		}
 		return nil, err
 	}
 	out := &i2pLink{childLink: l.(*childLink)}
