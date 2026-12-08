@@ -54,9 +54,20 @@ die() { echo "FAIL: $*"; diagnose; vpn down; exit 1; }
 (sleep 400; vpn down) >/dev/null 2>&1 &
 GUARD=$!
 
-if [[ "$(uname -s)" == Darwin ]]; then # what happens to the way to the router
-	tcpdump -elni en0 arp >"$STATE/arp.log" 2>&1 &
+if [[ "$(uname -s)" == Darwin ]]; then
+	# GitHub's macOS hosts often do not answer when the virtual machine asks for
+	# the router's hardware address, with or without a VPN. Show that, then pin
+	# the address so that this test is about idspoof.
+	read -r gw card < <(route -n get default | awk '/gateway:/{g=$2} /interface:/{print g, $2}')
+	mac="$(arp -n "$gw" | awk '{print $4}')"
+	tcpdump -elni "$card" arp >"$STATE/arp.log" 2>&1 &
 	trap 'kill $(jobs -p) 2>/dev/null' EXIT
+	sleep 2
+	for _ in 1 2 3 4 5 6; do arp -n -d "$gw" >/dev/null; curl -s --max-time 4 -o /dev/null http://1.1.1.1/; sleep 1; done
+	echo "router asked $(grep -c Request "$STATE/arp.log") times without a VPN, $(grep -c Reply "$STATE/arp.log") answers"
+	arp -n -d "$gw" >/dev/null
+	arp -s "$gw" "$mac" ifscope "$card" || arp -s "$gw" "$mac"
+	arp -an | grep "($gw)"
 fi
 
 echo "== before"
