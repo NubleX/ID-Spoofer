@@ -116,7 +116,7 @@ The NFQUEUE rewriter is pure Go with no CGo and no external C libraries. It buil
 
 Two modes:
 
-- **full** (default as root): all traffic of the machine. DNS goes encrypted through the tunnel (Quad9 unless you pass `--dns`), IPv6 is blocked when the tunnel has none, and `/etc/resolv.conf` is never edited. A reboot undoes everything.
+- **full** (default as root): all traffic of the machine. DNS goes encrypted through the tunnel (Quad9 unless you pass `--dns`; Mullvad's public DNS if Quad9 refuses the exit), IPv6 is blocked when the tunnel has none, and `/etc/resolv.conf` is never edited. A reboot undoes everything.
 - **proxy** (default without root): a SOCKS5 port on `127.0.0.1:11080` for the programs you point at it. Nothing else changes.
 
 `--with tor,i2p` runs both next to the connection: `.onion` goes to Tor, `.i2p` to I2P, the rest to the exit you picked.

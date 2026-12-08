@@ -168,7 +168,14 @@ func (b *plainBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 		if err != nil {
 			return nil, err
 		}
-		return pc.(*net.UDPConn), nil
+		u := pc.(*net.UDPConn)
+		// The system's small default loses packets when many arrive at once.
+		// It may allow less than we ask for, so take what it gives.
+		for _, set := range []func(int) error{u.SetReadBuffer, u.SetWriteBuffer} {
+			for size := 4 << 20; size >= 256<<10 && set(size) != nil; size /= 2 {
+			}
+		}
+		return u, nil
 	}
 	var err4, err6 error
 	var fns []conn.ReceiveFunc

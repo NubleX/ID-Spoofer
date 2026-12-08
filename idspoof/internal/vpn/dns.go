@@ -26,7 +26,12 @@ import (
 // lookup is needed to find it.
 const DefaultDNS = "https://dns.quad9.net/dns-query"
 
-var quad9 = map[string]string{"dns.quad9.net": "9.9.9.9"}
+// secondDNS is Mullvad's free public DNS. It stands in when Quad9 turns an exit
+// away, which happens to Tor exits that others have abused. It is never used
+// next to a server the user chose.
+const secondDNS = "https://dns.mullvad.net/dns-query"
+
+var knownDNS = map[string]string{"dns.quad9.net": "9.9.9.9", "dns.mullvad.net": "194.242.2.2"}
 
 const dnsTimeout = 10 * time.Second
 
@@ -82,6 +87,7 @@ type resolver struct {
 
 	mu     sync.Mutex
 	logged time.Time
+	second bool // Quad9 turned this exit away
 }
 
 func newResolver(spec dnsSpec, dial DialFunc, udp func() bool, names *fakeNames) *resolver {
@@ -90,8 +96,8 @@ func newResolver(spec dnsSpec, dial DialFunc, udp func() bool, names *fakeNames)
 		r.tr = &http.Transport{
 			ForceAttemptHTTP2: true, MaxIdleConns: 4, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: dnsTimeout,
 			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-				if h, p, err := net.SplitHostPort(address); err == nil && quad9[h] != "" {
-					address = net.JoinHostPort(quad9[h], p)
+				if h, p, err := net.SplitHostPort(address); err == nil && knownDNS[h] != "" {
+					address = net.JoinHostPort(knownDNS[h], p)
 				}
 				return dial(ctx, "tcp", address)
 			},
@@ -274,24 +280,27 @@ func (r *resolver) exchange(ctx context.Context, q []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, dnsTimeout)
 	defer cancel()
 	if r.http != nil {
-		// RFC 8484: the ID is zero so that replies can be cached.
-		body := append([]byte{0, 0}, q[2:]...)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.spec.url, bytes.NewReader(body))
-		if err != nil {
-			return nil, err
+		r.mu.Lock()
+		second := r.second
+		r.mu.Unlock()
+		if second {
+			return r.post(ctx, secondDNS, q)
 		}
-		req.Header.Set("Content-Type", "application/dns-message")
-		req.Header.Set("Accept", "application/dns-message")
-		req.Header.Set("User-Agent", "")
-		resp, err := r.http.Do(req)
-		if err != nil {
-			return nil, err
+		out, err := r.post(ctx, r.spec.url, q)
+		if r.spec.url != DefaultDNS || !turnedAway(out, err) {
+			return out, err
 		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("the DNS server answered %s", resp.Status)
+		other, err2 := r.post(ctx, secondDNS, q)
+		if err2 != nil || turnedAway(other, nil) {
+			return out, err
 		}
-		return io.ReadAll(io.LimitReader(resp.Body, 65535))
+		r.mu.Lock()
+		r.second = true
+		r.mu.Unlock()
+		if r.logf != nil {
+			r.logf("DNS: Quad9 refuses this exit, using dns.mullvad.net")
+		}
+		return other, nil
 	}
 	dial := r.dial
 	if r.spec.local {
@@ -310,6 +319,41 @@ func (r *resolver) exchange(ctx context.Context, q []byte) ([]byte, error) {
 		}
 	}
 	return nil, err
+}
+
+// errDNSStatus is a DNS server that answered, but not with an answer.
+type errDNSStatus string
+
+func (e errDNSStatus) Error() string { return "the DNS server answered " + string(e) }
+
+// turnedAway reports whether the server works but refuses to serve us.
+func turnedAway(out []byte, err error) bool {
+	if err != nil {
+		return errors.As(err, new(errDNSStatus))
+	}
+	return len(out) >= 12 && dnsmessage.RCode(out[3]&15) == dnsmessage.RCodeRefused
+}
+
+// post asks over HTTPS.
+func (r *resolver) post(ctx context.Context, server string, q []byte) ([]byte, error) {
+	// RFC 8484: the ID is zero so that replies can be cached.
+	body := append([]byte{0, 0}, q[2:]...)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/dns-message")
+	req.Header.Set("Accept", "application/dns-message")
+	req.Header.Set("User-Agent", "")
+	resp, err := r.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, errDNSStatus(resp.Status)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 65535))
 }
 
 func exchangeUDP(ctx context.Context, dial DialFunc, server string, q []byte) ([]byte, error) {

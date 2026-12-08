@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -373,5 +374,62 @@ func TestKillSwitchTrial(t *testing.T) {
 	}
 	if _, err := NewRunner(Job{Profiles: []Profile{{Name: "x", Tunnel: "wireguard"}}, Kill: true}, Env{}); err == nil {
 		t.Error("a kill switch in proxy mode was accepted")
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Quad9 refuses some Tor exits. That must not leave the machine without DNS,
+// and must not send queries elsewhere when the user chose the server.
+func TestDNSWhenQuad9Refuses(t *testing.T) {
+	q := func() []byte {
+		b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 7, RecursionDesired: true})
+		b.StartQuestions()
+		b.Question(dnsmessage.Question{Name: dnsmessage.MustNewName("example.com."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET})
+		out, _ := b.Finish()
+		return out
+	}()
+	ask := func(server string, refuse func(body []byte) *http.Response) (code dnsmessage.RCode, hosts []string) {
+		spec, err := parseDNS(server)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := newResolver(spec, nil, nil, nil)
+		r.http.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+			hosts = append(hosts, req.URL.Host)
+			body, _ := io.ReadAll(req.Body)
+			if req.URL.Host != "dns.mullvad.net" {
+				return refuse(body), nil
+			}
+			body[2] |= 0x80
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(body))}, nil
+		})
+		for range 2 {
+			var m dnsmessage.Message
+			if err := m.Unpack(r.answer(context.Background(), q)); err != nil || m.ID != 7 {
+				t.Fatalf("id %d, %v", m.ID, err)
+			}
+			code = m.RCode
+		}
+		return code, hosts
+	}
+	refused := func(body []byte) *http.Response {
+		body[2] |= 0x80
+		body[3] |= byte(dnsmessage.RCodeRefused)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(body))}
+	}
+	forbidden := func([]byte) *http.Response {
+		return &http.Response{StatusCode: 403, Status: "403 Forbidden", Body: http.NoBody}
+	}
+	want := []string{"dns.quad9.net", "dns.mullvad.net", "dns.mullvad.net"}
+	for _, f := range []func([]byte) *http.Response{refused, forbidden} {
+		if code, hosts := ask("", f); code != dnsmessage.RCodeSuccess || !slices.Equal(hosts, want) {
+			t.Errorf("%v, asked %v", code, hosts)
+		}
+		if code, hosts := ask("https://dns.example/q", f); code == dnsmessage.RCodeSuccess || slices.Contains(hosts, "dns.mullvad.net") {
+			t.Errorf("own server: %v, asked %v", code, hosts)
+		}
 	}
 }

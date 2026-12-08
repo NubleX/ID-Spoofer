@@ -19,7 +19,15 @@ tor() { # is the traffic of this machine seen as coming from Tor?
 diagnose() {
 	echo "--- session log"; cat "$STATE/vpn.log"
 	case "$(uname -s)" in
-	Darwin) ifconfig | grep -A4 utun; netstat -rn -f inet | head -30; scutil --dns | head -30; scutil --nwi ;;
+	Darwin)
+		echo "--- gateway over time"; cat "$STATE/gateway.log"
+		gw="$(netstat -rn -f inet | awk '$1=="default" && $NF ~ /^en/ || $1=="default" && $4 ~ /^en/ {print $2; exit}')"
+		echo "--- gateway $gw now"; arp -an; ping -c 2 -t 4 -b en0 "$gw"
+		echo "--- without our primary service"
+		printf 'remove State:/Network/Service/idspoof/IPv4\nquit\n' | scutil; sleep 25
+		arp -an; ping -c 2 -t 4 -b en0 "$gw"; netstat -rn -f inet | head -12
+		curl -sS --max-time 10 --interface en0 -o /dev/null -w 'direct over en0: %{http_code}\n' http://1.1.1.1/
+		ifconfig | grep -A4 utun; netstat -rn -f inet | head -30; scutil --dns | head -30; scutil --nwi ;;
 	*)
 		curl --version | head -2
 		echo "--- git curl"; curl -sSv --max-time 20 -o /dev/null https://check.torproject.org/api/ip 2>&1 | head -12
@@ -42,6 +50,13 @@ die() { echo "FAIL: $*"; diagnose; vpn down; exit 1; }
 # Whatever happens, the machine gets its connection back.
 (sleep 400; vpn down) >/dev/null 2>&1 &
 GUARD=$!
+
+if [[ "$(uname -s)" == Darwin ]]; then # what happens to the way to the router
+	(while :; do echo "$(date +%T) $(arp -an | grep en0 | tr '\n' ';') $(netstat -rn -f inet | grep -c '^default') default routes"; sleep 2; done >"$STATE/gateway.log" 2>&1) &
+	SAMPLER=$!
+	tcpdump -lni en0 arp >>"$STATE/gateway.log" 2>&1 &
+	trap 'kill $SAMPLER $(jobs -p) 2>/dev/null' EXIT
+fi
 
 echo "== before"
 tor false || { echo "no direct connection to start with"; exit 1; }
