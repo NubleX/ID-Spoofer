@@ -53,7 +53,7 @@ die() { echo "FAIL: $*"; diagnose; vpn down; exit 1; }
 GUARD=$!
 
 if [[ "$(uname -s)" == Darwin ]]; then
-	# The link to the router sometimes goes silent while the tunnel is up.
+	# A record of the link, shown when something fails.
 	card="$(route -n get default | awk '/interface:/{print $2}')"
 	own="$(ipconfig getifaddr "$card")"
 	tcpdump -ttttlni "$card" -s 100 >"$STATE/wire.log" 2>"$STATE/wire.err" &

@@ -53,15 +53,16 @@ func Blocked() bool {
 }
 
 // pfRules let root's programs out: pf cannot tell this process from others of
-// the same account.
+// the same account. Without "no state" a pass rule covers only connections that
+// begin after it, and the tunnel's own are open already.
 func pfRules(dev string) string {
-	return fmt.Sprintf(`pass quick on lo0 all
-pass quick on %s all
-pass out quick proto udp from any port { 68, 546 } to any port { 67, 547 }
-pass out quick inet6 proto icmp6 all icmp6-type { routersol, neighbrsol, neighbradv }
-pass out quick proto { tcp, udp } all user root
+	return fmt.Sprintf(`pass quick on lo0 all no state
+pass quick on %s all no state
+pass out quick proto udp from any port { 68, 546 } to any port { 67, 547 } no state
+pass out quick inet6 proto icmp6 all icmp6-type { routersol, neighbrsol, neighbradv } no state
+pass out quick proto { tcp, udp } all user root no state
 block return out quick proto { tcp, udp } from any to any port 53
-pass out quick to { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255, fe80::/10, fc00::/7, ff00::/8 }
+pass out quick to { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255, fe80::/10, fc00::/7, ff00::/8 } no state
 block return out quick all
 `, dev)
 }
