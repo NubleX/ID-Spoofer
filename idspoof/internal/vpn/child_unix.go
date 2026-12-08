@@ -88,6 +88,40 @@ func workDir(base, kind, userName string) (string, error) {
 	return dir, nil
 }
 
+// keepDir returns a private directory that stays between sessions.
+func keepDir(base, kind, userName string) (string, error) {
+	if os.Geteuid() != 0 {
+		dir := filepath.Join(base, kind)
+		return dir, os.MkdirAll(dir, 0o700)
+	}
+	const parent = "/var/lib/idspoof-net" // root's: nobody else can put links here
+	if err := os.MkdirAll(parent, 0o711); err != nil {
+		return "", err
+	}
+	u, err := account(userName)
+	if err != nil {
+		return "", err
+	}
+	uid, gid, err := ids(u)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(parent, kind)
+	if fi, err := os.Lstat(dir); err == nil && int(fi.Sys().(*syscall.Stat_t).Uid) != uid {
+		// The service account was created since the last session.
+		if err := os.RemoveAll(dir); err != nil {
+			return "", err
+		}
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		if os.IsExist(err) {
+			return dir, nil
+		}
+		return "", err
+	}
+	return dir, os.Lchown(dir, uid, gid)
+}
+
 // handOver writes a file only the child's account can read.
 func handOver(dir, name, body string) (string, error) {
 	p := filepath.Join(dir, name)

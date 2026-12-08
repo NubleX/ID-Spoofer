@@ -79,9 +79,47 @@ type Runner struct {
 	names *fakeNames
 	side  map[string]*sideNet // by network: onion, i2p
 
-	mu   sync.Mutex
-	link Link
-	st   Status
+	mu    sync.Mutex
+	link  Link
+	st    Status
+	stall stall
+}
+
+// stall notices a link that looks alive and carries nothing.
+type stall struct {
+	since  time.Time // first of an unbroken series of timeouts
+	misses int
+}
+
+const (
+	stallMisses = 6
+	stallTime   = 45 * time.Second
+)
+
+// note records how a connection attempt through link l ended. Only timeouts
+// count: a refusal has come all the way back.
+func (r *Runner) note(l Link, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.link != l {
+		return
+	}
+	if err == nil || !os.IsTimeout(err) && !errors.Is(err, context.DeadlineExceeded) {
+		r.stall = stall{}
+		return
+	}
+	if r.stall.misses++; r.stall.misses == 1 {
+		r.stall.since = time.Now()
+	}
+}
+
+func (r *Runner) stalled() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stall.misses >= stallMisses && time.Since(r.stall.since) > stallTime {
+		return fmt.Errorf("nothing got through for %s", time.Since(r.stall.since).Round(time.Second))
+	}
+	return nil
 }
 
 // NewRunner prepares a session.
@@ -194,7 +232,14 @@ func (r *Runner) Dial(ctx context.Context, network, address string) (net.Conn, e
 	if ov != "" && overlayOf(tunnel) != ov {
 		return nil, fmt.Errorf("%s needs %s running next to this connection", host, map[string]string{"onion": "tor", "i2p": "i2p"}[ov])
 	}
-	return l.DialContext(ctx, network, address)
+	c, err := l.DialContext(ctx, network, address)
+	if err != nil && ctx.Err() != nil {
+		err = ctx.Err() // some links report the closed socket instead
+	}
+	if network == "tcp" && !errors.Is(err, context.Canceled) {
+		r.note(l, err)
+	}
+	return c, err
 }
 
 // packets returns the packet path of the current link, if it has one.
@@ -299,7 +344,7 @@ func (r *Runner) Run(ctx context.Context, ready func(error)) error {
 		}
 		cur, wait = n, r.t.retry
 		r.mu.Lock()
-		r.link = link
+		r.link, r.stall = link, stall{}
 		r.st.State, r.st.Since, r.st.Error = StateUp, time.Now(), ""
 		r.mu.Unlock()
 		r.env.Logf("connected: %s", r.job.Profiles[n].Name)
@@ -332,6 +377,11 @@ func (r *Runner) Run(ctx context.Context, ready func(error)) error {
 					return err
 				}
 				defer m.Close()
+				if err := m.settle(ctx); err != nil {
+					link.Close()
+					ready(err)
+					return err
+				}
 				if r.job.Kill {
 					off, err := r.armKill(ctx, m.dev)
 					if err != nil {
@@ -351,7 +401,7 @@ func (r *Runner) Run(ctx context.Context, ready func(error)) error {
 			ready(nil)
 		}
 
-		err = r.watch(ctx, link)
+		err = r.watch(ctx, link, r.stalled)
 		r.mu.Lock()
 		r.link = nil
 		if err != nil {
@@ -418,7 +468,7 @@ func (r *Runner) keep(ctx context.Context, s *sideNet) {
 			s.set(l)
 			r.env.Logf("%s is ready", s.tunnel)
 			wait = r.t.retry
-			err = r.watch(ctx, l)
+			err = r.watch(ctx, l, func() error { return nil })
 			s.set(nil)
 			l.Close()
 		}
@@ -430,7 +480,7 @@ func (r *Runner) keep(ctx context.Context, s *sideNet) {
 }
 
 // watch returns nil when ctx ends and an error when the link is dead.
-func (r *Runner) watch(ctx context.Context, l Link) error {
+func (r *Runner) watch(ctx context.Context, l Link, also func() error) error {
 	card := ""
 	if r.env.Out.uplink != nil {
 		card = r.env.Out.uplink()
@@ -441,7 +491,7 @@ func (r *Runner) watch(ctx context.Context, l Link) error {
 				return fmt.Errorf("this machine moved from %s to %s", card, now)
 			}
 		}
-		if err := l.Healthy(); err != nil {
+		if err := errors.Join(l.Healthy(), also()); err != nil {
 			return err
 		}
 	}

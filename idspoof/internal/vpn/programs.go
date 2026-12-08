@@ -33,9 +33,12 @@ var (
 	pathRe    = regexp.MustCompile(`^[A-Za-z0-9 _./:\\()-]+$`)
 )
 
-func (t TorConf) torrc(dir string, port int) (string, error) {
+// torrc takes the data directory, which stays between sessions: Tor keeps its
+// entry relays for months on purpose, because picking new ones often raises the
+// chance of picking a bad one.
+func (t TorConf) torrc(data string, port int) (string, error) {
 	var b strings.Builder
-	fmt.Fprintf(&b, "ClientOnly 1\nSocksPort 127.0.0.1:%d\nDataDirectory %s\nLog notice stdout\n", port, quote(filepath.Join(dir, "data")))
+	fmt.Fprintf(&b, "ClientOnly 1\nSocksPort 127.0.0.1:%d\nDataDirectory %s\nLog notice stdout\n", port, quote(data))
 	// Tor leaves when we do, even after kill -9.
 	fmt.Fprintf(&b, "__OwningControllerProcess %d\n", os.Getpid())
 	if t.upstream != "" {
@@ -99,7 +102,12 @@ func OpenTor(ctx context.Context, t TorConf, e Env) (Link, error) {
 	if res.socks != nil {
 		t.upstream = res.socks.Addr()
 	}
-	rc, err := t.torrc(dir, port)
+	data, err := keepDir(e.Base, "tor", "")
+	if err != nil {
+		res.Close()
+		return nil, err
+	}
+	rc, err := t.torrc(data, port)
 	if err == nil {
 		rc, err = handOver(dir, "torrc", rc)
 	}
@@ -110,6 +118,9 @@ func OpenTor(ctx context.Context, t TorConf, e Env) (Link, error) {
 	ready := make(chan struct{})
 	var once sync.Once
 	c, err := startChild(bin, dir, []string{"-f", rc, "--defaults-torrc", os.DevNull}, childOpts{Line: func(l string) {
+		if Trace {
+			e.Logf("tor: %s", l)
+		}
 		if _, p, ok := strings.Cut(l, "Bootstrapped "); ok {
 			e.Logf("tor: %s", p)
 			if strings.HasPrefix(p, "100%") {

@@ -21,17 +21,19 @@ var bootConfigPath = boot.DefaultPath
 var daemonCmd = &cobra.Command{
 	Use:   "daemon",
 	Short: "Run the boot-time supervisor (started by the idspoof systemd unit)",
-	Long: `Runs in the foreground as root. Applies the boot profile (set from the TUI
-with B), keeps the tunnel running, and restores the original identity when
-stopped. With no boot profile it idles. Normally started by the systemd unit
-before the network comes up, not by hand.`,
+	Long: `Runs in the foreground as root. Gives the machine its identity for this boot
+(see "idspoof boot"), then keeps the tunnel of the boot profile running.
+Normally started by the system before the network comes up, not by hand.
+
+When it stops, the persona and the tunnel go. The host name and the MAC
+addresses stay until the next boot.`,
 	Args:         cobra.NoArgs,
 	SilenceUsage: true,
 	RunE:         runDaemon,
 }
 
 func runDaemon(cmd *cobra.Command, args []string) error {
-	bc, err := boot.Load(bootConfigPath)
+	bc, isDefault, err := boot.LoadOrDefault(bootConfigPath)
 	if err != nil {
 		return err
 	}
@@ -58,9 +60,19 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		return profile.Profile{}, false
 	}
 
+	bc = beginIdentity(bc, isDefault)
+	return serveDaemon(func(ctx ctxDone) error {
+		err := daemon.Run(ctx, orch, bc, lookup, daemon.Timing{}, logger, func() { daemon.Notify("READY=1") })
+		daemon.Notify("STOPPING=1")
+		return err
+	})
+}
+
+type ctxDone = context.Context
+
+// untilSignal runs until the process is asked to stop.
+func untilSignal(run func(ctxDone) error) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	err = daemon.Run(ctx, orch, bc, lookup, daemon.Timing{}, logger, func() { daemon.Notify("READY=1") })
-	daemon.Notify("STOPPING=1")
-	return err
+	return run(ctx)
 }

@@ -23,12 +23,16 @@ type Options struct {
 	MAC         bool
 	NetIdent    bool
 	PersonaType netident.PersonaType // "windows" | "macos" | "ios" (default: "windows")
-	SysInfo     bool
-	Tunnel      string // tunnel protocol name ("tor", "wireguard", etc.) or "" for none
-	TunnelMode  string // "transparent" or "socks" (default: "transparent")
-	TunnelCfg   string // path to tunnel config file
-	DryRun      bool
-	Quiet       bool
+	// Hostname is the name the machine has for this boot. Empty: the persona
+	// announces none of its own.
+	Hostname   string
+	SysInfo    bool
+	Tunnel     string // tunnel protocol name ("tor", "wireguard", etc.) or "" for none
+	TunnelMode string // "transparent" or "socks" (default: "transparent")
+	TunnelCfg  string // path to tunnel config file
+	TunnelKill bool   // with the kill switch, confirmed earlier
+	DryRun     bool
+	Quiet      bool
 	// SkipTunnel makes Restore leave a running tunnel alone (scoped restore).
 	SkipTunnel bool
 	NoDaemon   bool // netident: don't start the rewriter daemon; an external manager owns the queue

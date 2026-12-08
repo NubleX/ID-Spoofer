@@ -39,6 +39,9 @@ func runRestore(cmd *cobra.Command, args []string) error {
 	}
 
 	results := orch.Restore(opts)
+	if opts.MAC && opts.NetIdent {
+		restoreName()
+	}
 	printResults(results)
 	return nil
 }

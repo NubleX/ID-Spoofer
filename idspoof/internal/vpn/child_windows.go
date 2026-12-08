@@ -49,6 +49,11 @@ func terminate(p *os.Process) { p.Kill() }
 
 func workDir(base, kind, _ string) (string, error) { return os.MkdirTemp(base, kind+"-") }
 
+func keepDir(base, kind, _ string) (string, error) {
+	dir := filepath.Join(base, kind)
+	return dir, os.MkdirAll(dir, 0o700)
+}
+
 func handOver(dir, name, body string) (string, error) {
 	p := filepath.Join(dir, name)
 	return p, os.WriteFile(p, []byte(body), 0o600)

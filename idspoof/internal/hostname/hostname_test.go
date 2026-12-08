@@ -14,6 +14,9 @@ func TestGenerateRandom(t *testing.T) {
 		if !strings.ContainsRune(h, '-') {
 			t.Errorf("GenerateRandom() = %q, expected a dash separator", h)
 		}
+		if len(h) != 15 {
+			t.Errorf("GenerateRandom() = %q has %d characters, Windows makes names of 15", h, len(h))
+		}
 	}
 }
 

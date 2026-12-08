@@ -171,6 +171,9 @@ func macOwner(name, mac, hardware, spoofed string, comp []takeover.Finding, nm f
 	if con, val := nm(name); val != "" {
 		return "NetworkManager (network " + con + ": " + val + ")"
 	}
+	if macPolicy() {
+		return "idspoof"
+	}
 	for _, f := range takeover.Active(comp) {
 		for _, c := range f.Controls {
 			if c == takeover.MAC && f.Kind == takeover.KindService {
@@ -215,6 +218,12 @@ func hardwareMACs() map[string]string {
 		}
 	}
 	return out
+}
+
+// macPolicy reports whether NetworkManager follows ID-Spoofer's setting.
+var macPolicy = func() bool {
+	_, err := os.Stat("/run/NetworkManager/conf.d/95-idspoof-mac.conf")
+	return err == nil
 }
 
 func nmSetting(iface string) (string, string) {

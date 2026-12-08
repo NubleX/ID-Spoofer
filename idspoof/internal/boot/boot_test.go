@@ -91,3 +91,25 @@ func TestSummary(t *testing.T) {
 		}
 	}
 }
+
+func TestSwitchAndDefault(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "boot.yaml")
+	c, isDefault, err := LoadOrDefault(p)
+	if err != nil || !isDefault || c.Enabled() != (runtime.GOOS == "linux") {
+		t.Errorf("no file: %+v %v %v", c, isDefault, err)
+	}
+	os.WriteFile(p, []byte("enabled: false\nmac: true\npersona: linux\n"), 0o600)
+	if c, isDefault, err = LoadOrDefault(p); err != nil || isDefault || c.Enabled() {
+		t.Errorf("switched off: %+v %v %v", c, isDefault, err)
+	}
+	// A file from an earlier version keeps its meaning.
+	os.WriteFile(p, []byte("mac: true\npersona: linux\n"), 0o600)
+	if c, _, err = LoadOrDefault(p); err != nil || !c.Enabled() || c.Hostname {
+		t.Errorf("old file: %+v %v", c, err)
+	}
+	for _, c := range []Config{{Switch: "maybe"}, {KillSwitch: true}, {Tunnel: "tor", Mode: "socks", KillSwitch: true}} {
+		if c.Validate() == nil {
+			t.Errorf("accepted %+v", c)
+		}
+	}
+}

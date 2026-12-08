@@ -58,6 +58,21 @@ type Persona struct {
 	SuppressMDNS bool
 }
 
+// For returns the persona of a type.
+func For(t PersonaType, hostname string) Persona {
+	switch t {
+	case PersonaMacOS:
+		return MacOSPersona(hostname)
+	case PersonaiOS:
+		return IOSPersona(hostname)
+	case PersonaLinux:
+		return LinuxPersona(hostname)
+	case PersonaAndroid:
+		return AndroidPersona(hostname)
+	}
+	return WindowsPersona(hostname)
+}
+
 // WindowsPersona returns a Persona that matches Windows 10/11 on the wire.
 // p0f: *:128:0:*:65535,8:mss,nop,ws,nop,nop,sok:df,id+:0
 func WindowsPersona(hostname string) Persona {

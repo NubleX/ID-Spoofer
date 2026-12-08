@@ -49,6 +49,8 @@ tor false || { echo "no direct connection to start with"; exit 1; }
 echo "== full mode"
 vpn up tor --mode full || die "up"
 tor true || die "traffic does not go through Tor"
+sleep 15
+tor true || die "it stopped working after a while"
 vpn status
 
 echo "== down"

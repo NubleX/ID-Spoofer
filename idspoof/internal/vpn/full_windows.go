@@ -96,7 +96,7 @@ func systemSetup(dev string, mtu int) (setup, error) {
 	// it ask ours only.
 	s.up = append(s.up, command{Args: []string{self, DNSRuleArg, "on"}})
 	s.down = append(s.down, command{Args: []string{self, DNSRuleArg, "off"}})
-	up(true, "ipconfig /flushdns")
+	s.last = []command{{Args: []string{"ipconfig", "/flushdns"}}} // forgets names that failed meanwhile
 	down("ipconfig /flushdns")
 	return s, nil
 }

@@ -99,8 +99,12 @@ jobs:
           cache-dependency-path: idspoof/go.sum
       - run: mkdir bin && CGO_ENABLED=0 go build -o bin/ ./cmd/idspoof
       - if: runner.os == 'macOS'
-        run: brew install --quiet tor && sudo env "PATH=$PATH" test/full-os.sh bin/idspoof
+        run: sudo test/boot-os.sh bin/idspoof
       - if: runner.os == 'Windows'
+        run: test/boot-os.sh bin/idspoof.exe
+      - if: runner.os == 'macOS' && !cancelled()
+        run: brew install --quiet tor && sudo env "PATH=$PATH" test/full-os.sh bin/idspoof
+      - if: runner.os == 'Windows' && !cancelled()
         run: |
           curl -sSfLo wintun.zip https://www.wintun.net/builds/wintun-0.14.1.zip
           curl -sSfLo tor.tgz https://archive.torproject.org/tor-package-archive/torbrowser/16.0.4/tor-expert-bundle-windows-x86_64-16.0.4.tar.gz

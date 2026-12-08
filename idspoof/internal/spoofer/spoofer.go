@@ -171,15 +171,10 @@ func (o *Orchestrator) applyMAC(dry, quiet bool) Result {
 }
 
 func (o *Orchestrator) restoreMAC(quiet bool) Result {
-	origStr, ok := o.state.Get("ORIG_MACS")
-	if !ok || origStr == "" {
-		return Result{Operation: OpMAC, Success: true, Details: "no saved MAC state"}
-	}
-
+	// Without saved addresses there may still be a policy of the boot identity
+	// to remove, so an empty list goes on.
+	origStr, _ := o.state.Get("ORIG_MACS")
 	ifaces := mac.InterfacesFromStateString(origStr)
-	if len(ifaces) == 0 {
-		return Result{Operation: OpMAC, Success: true, Details: "no saved MAC state"}
-	}
 
 	ms := o.plat.MACSpoofer()
 	if err := ms.Restore(ifaces); err != nil {
@@ -244,26 +239,17 @@ func (o *Orchestrator) applyNetIdent(opts Options) Result {
 		pt = netident.PersonaWindows
 	}
 
-	// Generate OS-appropriate hostname for DHCP announcement.
-	var dhcpHostname string
-	var persona netident.Persona
-	switch pt {
-	case netident.PersonaMacOS:
-		dhcpHostname = hostname.GenerateRandomMacOS()
-		persona = netident.MacOSPersona(dhcpHostname)
-	case netident.PersonaiOS:
-		dhcpHostname = hostname.GenerateRandomIOS()
-		persona = netident.IOSPersona(dhcpHostname)
-	case netident.PersonaLinux:
-		dhcpHostname = hostname.GenerateRandomLinux()
-		persona = netident.LinuxPersona(dhcpHostname)
-	case netident.PersonaAndroid:
-		dhcpHostname = hostname.GenerateRandomAndroid()
-		persona = netident.AndroidPersona(dhcpHostname)
-	default:
-		dhcpHostname = hostname.GenerateRandom()
-		persona = netident.WindowsPersona(dhcpHostname)
+	// The name announced by DHCP. Where the boot identity is in place it is
+	// the machine's name already.
+	dhcpHostname := opts.Hostname
+	if dhcpHostname == "" {
+		if n, ok := o.state.Get("SPOOFED_HOSTNAME"); ok && n != "" {
+			dhcpHostname = n
+		} else {
+			dhcpHostname = hostname.For(string(pt))
+		}
 	}
+	persona := netident.For(pt, dhcpHostname)
 
 	tsStatus := "disabled"
 	if persona.TCPTimestamps == 1 {
@@ -411,6 +397,12 @@ func (o *Orchestrator) applyTunnel(opts Options) Result {
 	}
 
 	cfg := map[string]string{"config": opts.TunnelCfg}
+	if opts.TunnelKill {
+		cfg["kill"] = "yes"
+	}
+	if p, ok := o.state.Get("PERSONA_TYPE"); ok {
+		cfg["persona"] = p
+	}
 	if err := o.tunnelM.Start(opts.Tunnel, mode, cfg); err != nil {
 		return Result{Operation: OpTunnel, Err: err}
 	}

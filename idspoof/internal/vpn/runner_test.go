@@ -267,3 +267,26 @@ func TestProgramConfigs(t *testing.T) {
 		t.Errorf("empty Tor profile: %v", err)
 	}
 }
+
+// A link that answers nothing must be given up, one that gets refusals not.
+func TestStall(t *testing.T) {
+	r := &Runner{link: &recordLink{}}
+	for range stallMisses {
+		r.note(r.link, context.DeadlineExceeded)
+	}
+	if r.stalled() != nil {
+		t.Error("given up at once")
+	}
+	r.stall.since = time.Now().Add(-stallTime - time.Second)
+	if r.stalled() == nil {
+		t.Error("a dead link was kept")
+	}
+	r.note(&recordLink{asked: "old"}, nil) // an answer from the link before
+	if r.stalled() == nil {
+		t.Error("another link's answer counted")
+	}
+	r.note(r.link, errors.New("connection refused"))
+	if r.stalled() != nil {
+		t.Error("a refusal proves that the link works")
+	}
+}

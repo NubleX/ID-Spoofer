@@ -38,6 +38,7 @@ func (s *linuxSpoofer) ListInterfaces() ([]InterfaceMAC, error) {
 		if name == "lo" || strings.HasPrefix(name, "lo@") {
 			continue
 		}
+		name, _, _ = strings.Cut(name, "@") // veth0@if5
 
 		macStr := currentMAC(name)
 		if macStr == "" {
@@ -51,15 +52,31 @@ func (s *linuxSpoofer) ListInterfaces() ([]InterfaceMAC, error) {
 // Apply brings each interface down, changes its MAC, and brings it back up.
 // On failure it attempts to restore the original MACs.
 func (s *linuxSpoofer) Apply(origIfaces []InterfaceMAC) ([]InterfaceMAC, error) {
-	hasNMCLI := commandExists("nmcli")
-
-	// Disconnect from NetworkManager before taking interfaces down.
-	if hasNMCLI {
-		for _, iface := range origIfaces {
-			exec.Command("nmcli", "device", "disconnect", iface.Name).Run()
+	// Cards that NetworkManager runs get their address through it.
+	devs := nmDevices()
+	var managed, rest []InterfaceMAC
+	for _, i := range origIfaces {
+		if _, ok := devs[i.Name]; ok {
+			managed = append(managed, i)
+		} else {
+			rest = append(rest, i)
 		}
 	}
+	var viaNM []InterfaceMAC
+	if len(managed) > 0 {
+		var err error
+		if viaNM, err = applyNM(devs, managed); err != nil {
+			return viaNM, err
+		}
+	}
+	if len(rest) == 0 {
+		return viaNM, nil
+	}
+	changed, err := s.applyDirect(rest)
+	return append(viaNM, changed...), err
+}
 
+func (s *linuxSpoofer) applyDirect(origIfaces []InterfaceMAC) ([]InterfaceMAC, error) {
 	// Bring all interfaces down.
 	for _, iface := range origIfaces {
 		exec.Command("ip", "link", "set", iface.Name, "down").Run()
@@ -89,7 +106,7 @@ func (s *linuxSpoofer) Apply(origIfaces []InterfaceMAC) ([]InterfaceMAC, error) 
 
 	if failed {
 		// Rollback.
-		s.Restore(origIfaces)
+		s.restoreDirect(origIfaces)
 		// Bring interfaces back up anyway.
 		for _, iface := range origIfaces {
 			exec.Command("ip", "link", "set", iface.Name, "up").Run()
@@ -100,9 +117,6 @@ func (s *linuxSpoofer) Apply(origIfaces []InterfaceMAC) ([]InterfaceMAC, error) 
 	// Bring interfaces back up.
 	for _, iface := range origIfaces {
 		exec.Command("ip", "link", "set", iface.Name, "up").Run()
-		if hasNMCLI {
-			exec.Command("nmcli", "device", "connect", iface.Name).Run()
-		}
 	}
 
 	return changed, nil
@@ -110,6 +124,20 @@ func (s *linuxSpoofer) Apply(origIfaces []InterfaceMAC) ([]InterfaceMAC, error) 
 
 // Restore sets each interface back to its saved MAC.
 func (s *linuxSpoofer) Restore(ifaces []InterfaceMAC) error {
+	devs := nmDevices()
+	if err := restoreNM(devs); err != nil {
+		return err
+	}
+	var rest []InterfaceMAC
+	for _, i := range ifaces {
+		if _, ok := devs[i.Name]; !ok && !strings.EqualFold(currentMAC(i.Name), i.MAC) {
+			rest = append(rest, i)
+		}
+	}
+	return s.restoreDirect(rest)
+}
+
+func (s *linuxSpoofer) restoreDirect(ifaces []InterfaceMAC) error {
 	var lastErr error
 	for _, iface := range ifaces {
 		exec.Command("ip", "link", "set", iface.Name, "down").Run()
@@ -147,9 +175,4 @@ func currentMAC(iface string) string {
 	}
 	m := macRegex.FindString(string(out))
 	return m
-}
-
-func commandExists(name string) bool {
-	_, err := exec.LookPath(name)
-	return err == nil
 }

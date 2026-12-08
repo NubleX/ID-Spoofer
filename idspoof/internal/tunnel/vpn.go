@@ -53,6 +53,10 @@ func (t *vpnTunnel) Start(mode Mode, cfg map[string]string) error {
 	job := vpn.Job{Profiles: []vpn.Profile{p}, Mode: vpn.ModeFull}
 	if mode == ModeSocks {
 		job.Mode = vpn.ModeProxy
+	} else {
+		job.Persona = cfg["persona"]
+		job.Kill = cfg["kill"] != ""
+		job.Confirmed = job.Kill
 	}
 	_, err := vpn.Start(StateDir, job)
 	return err

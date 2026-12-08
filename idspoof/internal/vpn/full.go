@@ -1,11 +1,13 @@
 package vpn
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/netip"
 	"os"
 	"sync"
+	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
 )
@@ -24,6 +26,8 @@ const tunHead = 32
 // setup is what the operating system must be told.
 type setup struct {
 	up, down []command
+	// last runs once names resolve through the tunnel.
+	last []command
 }
 
 type fullMode struct {
@@ -35,6 +39,7 @@ type fullMode struct {
 	// packets returns the current link's packet path, or nil.
 	packets func() *shared
 	wg      sync.WaitGroup
+	last    []command
 }
 
 func startFull(f *flows, mtu int, packets func() *shared, logf Logf) (*fullMode, error) {
@@ -78,7 +83,32 @@ func startFull(f *flows, mtu int, packets func() *shared, logf Logf) (*fullMode,
 			return nil, err
 		}
 	}
+	m.last = s.last
 	return m, nil
+}
+
+// settle waits until the system itself gets an answer through the device. The
+// first packets can be lost while an address is still being set up, and some
+// systems remember a name that failed. An answer that never comes means that
+// something here blocks the tunnel, and the changes are undone.
+func (m *fullMode) settle(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	r := newResolver(dnsSpec{servers: []string{netip.AddrPortFrom(tunDNS, 53).String()}, local: true}, nil, nil, nil)
+	for {
+		try, done := context.WithTimeout(ctx, 3*time.Second)
+		err := r.check(try)
+		done()
+		if err == nil {
+			runAll(m.last)
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return errors.New("this system does not use the tunnel: no DNS answer came back through it; a firewall may block it")
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
 }
 
 // Close gives the system its own routes and DNS back, then removes the device.

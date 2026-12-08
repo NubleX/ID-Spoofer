@@ -1,14 +1,13 @@
 #!/bin/sh
 # ID-Spoofer installer: binary, boot daemon (systemd), menu entry and icon.
 #
-#   sudo ./install.sh              install and start the daemon
+#   sudo ./install.sh              install; a new identity begins with the next start
 #   sudo ./install.sh uninstall    stop the daemon and remove everything
 #
 # Environment:
 #   PREFIX=/usr/local   install prefix
 #   DESTDIR=            stage into this root instead (no systemctl, no root needed)
 #   BIN=                path to the idspoof binary (default: next to this script)
-#   NO_START=1          install and enable the unit but do not start it now
 set -eu
 
 PREFIX=${PREFIX:-/usr/local}
@@ -47,11 +46,6 @@ install)
         [ -f "$src/$f" ] || die "missing $src/$f"
     done
 
-    # Stop a running daemon first so the binary can be replaced.
-    if has_systemd && systemctl is-active --quiet idspoof.service 2>/dev/null; then
-        systemctl stop idspoof.service || true
-    fi
-
     install -D -m 755 "$bin" "$DESTDIR$PREFIX/bin/idspoof"
     install -d -m 755 "$DESTDIR/etc/idspoof"
 
@@ -83,8 +77,10 @@ install)
     if has_systemd; then
         systemctl daemon-reload
         systemctl enable idspoof.service
-        [ "${NO_START:-}" = "1" ] || systemctl start idspoof.service
-        echo "daemon: $(systemctl is-enabled idspoof.service), $(systemctl is-active idspoof.service)"
+        if [ ! -e /etc/idspoof/boot.yaml ]; then
+            echo "From the next start on, this machine gets a new host name and new MAC addresses"
+            echo "each time. Nothing has changed yet. To leave it alone: sudo idspoof boot off"
+        fi
     elif live; then
         echo "systemd not detected: start the daemon yourself with '$PREFIX/bin/idspoof daemon'"
     fi
@@ -93,9 +89,12 @@ install)
     ;;
 uninstall)
     if has_systemd; then
-        # stopping the daemon restores the original identity
+        # Ends the persona and the tunnel. Name and MAC address live in memory
+        # and go with the next restart.
+        "$PREFIX/bin/idspoof" vpn down >/dev/null 2>&1 || true
         systemctl disable --now idspoof.service 2>/dev/null || true
     fi
+    live && sed -i '/# idspoof$/d' /etc/hosts 2>/dev/null || true
     rm -f "$DESTDIR$PREFIX/bin/idspoof" "$unit_dir/idspoof.service" "$app_dir/idspoof.desktop" \
           "$icon_dir/256x256/apps/idspoof.png" "$icon_dir/48x48/apps/idspoof.png"
     rm -rf "$doc_dir"

@@ -1,3 +1,4 @@
+// Package hostname makes up names that fit a persona.
 package hostname
 
 import (
@@ -9,7 +10,6 @@ import (
 )
 
 var (
-	prefixes = []string{"WIN", "PC", "DESKTOP", "LAPTOP", "SYSTEM", "WORKSTATION"}
 	// validHostnameRE matches RFC-compliant hostnames.
 	validHostnameRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9\-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9\-]{0,61}[A-Za-z0-9])?)*$`)
 
@@ -43,11 +43,28 @@ var (
 	}
 )
 
-// GenerateRandom produces a Windows-style random hostname, e.g. "WIN-A3F9KL".
+// GenerateRandom produces a name as Windows Setup makes them: DESKTOP and
+// seven characters, or LAPTOP and eight. Windows allows 15 in all.
 func GenerateRandom() string {
-	prefix := pick(prefixes)
-	suffix := randomAlphaNum(6)
-	return fmt.Sprintf("%s-%s", prefix, suffix)
+	if pick([]string{"d", "l"}) == "d" {
+		return "DESKTOP-" + randomAlphaNum(7)
+	}
+	return "LAPTOP-" + randomAlphaNum(8)
+}
+
+// For makes up a name for a persona.
+func For(persona string) string {
+	switch persona {
+	case "macos":
+		return GenerateRandomMacOS()
+	case "ios":
+		return GenerateRandomIOS()
+	case "linux":
+		return GenerateRandomLinux()
+	case "android":
+		return GenerateRandomAndroid()
+	}
+	return GenerateRandom()
 }
 
 // GenerateRandomMacOS produces a macOS-style hostname, e.g. "Admins-MacBook-Pro".
