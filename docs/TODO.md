@@ -21,6 +21,11 @@ Dropped: the check for duplicate MAC addresses. A clash is too unlikely to justi
 - Two reboots: host name, wlan0 MAC and DHCP name differ and belong together (`journalctl -u idspoof -b`). Passes in a virtual machine (`test/boot.sh`).
 - `takeover` against the real `/etc`. Tested against copies and in a virtual machine only.
 
+## Watch on macOS
+
+- In two of the first CI runs the link went silent while the tunnel was up: the router did not answer ARP. Later runs do not show it. Cause unknown; `test/full-os.sh` records the packets if it happens again.
+- After a crash of the VPN the direct connection needs about 10 seconds to come back.
+
 ## Later
 
 - URnetwork. `urnet-client` v4.0.6 was tried and left out: its SOCKS mode and its modes without a TUN device send traffic directly instead of through the network. Its Go library could be linked instead.
