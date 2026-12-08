@@ -175,13 +175,8 @@ func OpenI2P(ctx context.Context, conf I2PConf, e Env) (Link, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir, err := workDir(e.Base, "i2p", "")
-	if err != nil {
-		return nil, err
-	}
-	res := resources{dir: dir}
+	res := resources{}
 	if res.socks, err = e.relaySocks(); err != nil {
-		res.Close()
 		return nil, err
 	}
 	var b strings.Builder
@@ -197,11 +192,19 @@ func OpenI2P(ctx context.Context, conf I2PConf, e Env) (Link, error) {
 		p := "socks://" + res.socks.Addr()
 		fmt.Fprintf(&b, "[ntcp2]\nenabled = true\nproxy = %s\n[ssu2]\nenabled = false\n[reseed]\nproxy = %s\n", p, p)
 	}
-	cf, err := handOver(dir, "i2pd.conf", b.String())
+	dir, account, done, err := i2pFiles(b.String())
+	if err == nil && dir == "" {
+		if dir, err = workDir(e.Base, "i2p", ""); err == nil {
+			res.dir = dir
+			_, err = handOver(dir, "i2pd.conf", b.String())
+		}
+	}
+	res.done = done
 	if err != nil {
 		res.Close()
 		return nil, err
 	}
+	cf := filepath.Join(dir, "i2pd.conf")
 	args := []string{"--conf=" + cf, "--datadir=" + dir, "--tunconf=" + filepath.Join(dir, "none.conf")}
 	for _, d := range []string{"/usr/share/i2pd/certificates", "/var/lib/i2pd/certificates", "/opt/homebrew/share/i2pd/certificates"} {
 		if _, err := os.Stat(d); err == nil {
@@ -209,7 +212,7 @@ func OpenI2P(ctx context.Context, conf I2PConf, e Env) (Link, error) {
 			break
 		}
 	}
-	c, err := startChild(bin, dir, args, childOpts{})
+	c, err := startChild(bin, dir, args, childOpts{User: account})
 	if err != nil {
 		res.Close()
 		return nil, err

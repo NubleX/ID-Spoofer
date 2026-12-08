@@ -156,6 +156,7 @@ type resources struct {
 	dir   string       // its private files
 	socks *SocksServer // its way out in full mode
 	udp   *udpRelay
+	done  func() // last step
 }
 
 func (r resources) Close() error {
@@ -164,6 +165,12 @@ func (r resources) Close() error {
 	}
 	if r.udp != nil {
 		r.udp.Close()
+	}
+	if r.done != nil {
+		r.done()
+	}
+	if r.dir == "" {
+		return nil
 	}
 	return os.RemoveAll(r.dir)
 }
