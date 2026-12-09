@@ -39,6 +39,9 @@ func runRestore(cmd *cobra.Command, args []string) error {
 	}
 
 	results := orch.Restore(opts)
+	if opts.MAC && opts.NetIdent {
+		restoreName()
+	}
 	printResults(results)
 	return nil
 }
@@ -52,5 +55,7 @@ func buildRestoreOpts() spoofer.Options {
 		MAC:      restoreOpts.mac,
 		NetIdent: restoreOpts.netident,
 		Quiet:    cfg.Quiet,
+		// Asked for one thing, so the VPN stays.
+		SkipTunnel: true,
 	}
 }

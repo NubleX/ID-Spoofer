@@ -5,6 +5,7 @@ package netrecon
 import (
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -157,6 +158,10 @@ func (p *darwinProber) detectVPNs(ns *NetworkState) {
 		}
 		switch {
 		case strings.HasPrefix(iface.Name, "utun"):
+			// macOS keeps several of its own, with link-local addresses only.
+			if !slices.ContainsFunc(iface.IPs, func(ip string) bool { return !strings.HasPrefix(ip, "fe80") }) {
+				continue
+			}
 			vpn := VPNStatus{Active: true, Name: "Tunnel (utun)", Iface: iface.Name}
 			if processRunningDarwin("WireGuard") || processRunningDarwin("wireguard-go") {
 				vpn.Name = "WireGuard"

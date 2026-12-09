@@ -102,7 +102,7 @@ func Run(ctx context.Context, e Engine, bc boot.Config, lookup ProfileLookup, tm
 	// profile fails the service instead of leaving a half-applied state.
 	var tunnelOpts spoofer.Options
 	if bc.Tunnel != "" {
-		tunnelOpts = spoofer.Options{Tunnel: bc.Tunnel, TunnelMode: bc.Mode, Quiet: true}
+		tunnelOpts = spoofer.Options{Tunnel: bc.Tunnel, TunnelMode: bc.Mode, TunnelKill: bc.KillSwitch, Quiet: true}
 		if bc.Profile != "" {
 			p, ok := lookup(bc.Profile)
 			if !ok {

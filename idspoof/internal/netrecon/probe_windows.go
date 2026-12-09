@@ -148,13 +148,16 @@ func (p *windowsProber) probeRoute(ns *NetworkState) {
 
 func (p *windowsProber) detectVPNs(ns *NetworkState) {
 	// Check for WireGuard service.
-	if serviceRunning("WireGuardTunnel$wg0") || serviceRunning("WireGuardManager") {
+	if serviceRunning("WireGuardTunnel$wg0") {
 		ns.VPNs = append(ns.VPNs, VPNStatus{Active: true, Name: "WireGuard"})
 	}
 
-	// Check for Mullvad.
-	if serviceRunning("MullvadVPN") || processRunningWindows("mullvad-daemon") {
-		ns.VPNs = append(ns.VPNs, VPNStatus{Active: true, Name: "Mullvad VPN"})
+	// The service of Mullvad runs whether it is connected or not, so only its
+	// adapter counts.
+	for _, iface := range ns.Interfaces {
+		if iface.State == "UP" && strings.Contains(strings.ToLower(iface.Name), "mullvad") {
+			ns.VPNs = append(ns.VPNs, VPNStatus{Active: true, Name: "Mullvad VPN", Iface: iface.Name})
+		}
 	}
 
 	// Check for OpenVPN.

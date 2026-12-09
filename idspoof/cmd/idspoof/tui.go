@@ -40,6 +40,7 @@ type mainModel struct {
 	traffic   trafficModel
 	status    statusModel
 
+	scroll  int // first visible line of a page that does not fit
 	lastMsg string
 	lastOK  bool
 
@@ -63,6 +64,17 @@ func newMainModel() mainModel {
 	}
 }
 
+// unshifted lets the movement keys work while Shift is held or Caps Lock is on.
+func unshifted(k tea.KeyMsg) tea.KeyMsg {
+	switch k.String() {
+	case "J", "shift+down":
+		return tea.KeyMsg{Type: tea.KeyDown}
+	case "K", "shift+up":
+		return tea.KeyMsg{Type: tea.KeyUp}
+	}
+	return k
+}
+
 func (m mainModel) Init() tea.Cmd {
 	return tea.Batch(m.dashboard.Init(), m.traffic.Init())
 }
@@ -77,12 +89,25 @@ func (m mainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
+		if m.flow.kind != ovForm && m.flow.kind != ovPaste {
+			msg = unshifted(msg)
+		}
 		if msg.String() == "ctrl+c" {
 			m.quitting = true
 			return m, tea.Quit
 		}
 		if m.flow.kind != ovNone {
+			if k := msg.String(); k == "pgup" || k == "pgdown" {
+				next, _ := m.scrolled(k)
+				if next.flow.kind == ovLog {
+					next = next.atLine(0)
+				}
+				return next, nil
+			}
 			return m.updateOverlay(msg)
+		}
+		if next, ok := m.scrolled(msg.String()); ok {
+			return next, nil
 		}
 		switch msg.String() {
 		case "q", "Q":
@@ -142,7 +167,20 @@ func (m mainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "b", "B":
 			return m.openBoot(), nil
 
+		case "e", "E":
+			return m.openExits()
+
+		case "V":
+			return m.openLog()
+
+		case "o", "O":
+			m.lastMsg, m.lastOK = "opening the browser...", true
+			return m, openBrowser
+
 		case "s", "S":
+			if m.activeTab == tabTunnel && msg.String() == "s" {
+				break // s is the kill switch on the tunnel tab
+			}
 			// Manual rescan.
 			m.dashboard.scanning = true
 			return m, tea.Batch(m.dashboard.spinner.Tick, probeNetwork)
@@ -176,6 +214,8 @@ func (m mainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleOpDone(msg)
 	case guardTickMsg:
 		return m.handleGuardTick()
+	case logTickMsg:
+		return m.refreshLog()
 	case liveMsg:
 		m.tunnel.live = msg
 		return m, nil
@@ -187,8 +227,44 @@ func (m mainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(fetchLiveCmd(), liveTickCmd())
 	case openFormMsg:
 		return m.openPresets(msg.tunnel), nil
-	case bootDoneMsg:
+	case noticeMsg:
 		m.lastMsg, m.lastOK = msg.text, msg.ok
+		return m, nil
+	case autoTunnelMsg:
+		return m, inTerminal("connection", m.tunnel.autoArgs()...)
+	case takeoverMsg:
+		if msg.undo {
+			return m, inTerminal("takeover undo", "takeover", "--undo")
+		}
+		return m, inTerminal("takeover", "takeover")
+	case termDoneMsg:
+		m.lastMsg, m.lastOK = msg.what+" finished", msg.err == nil
+		if msg.err != nil {
+			m.lastMsg = msg.what + " failed"
+		}
+		m.tunnel.reload()
+		var look tea.Cmd
+		if msg.exits && len(readExits(cfg.StateDir)) > 0 {
+			m, look = m.openExits()
+		}
+		m.dashboard.scanning = true
+		return m, tea.Batch(look, scanCompetitors, fetchLiveCmd(), m.dashboard.spinner.Tick, probeNetwork)
+	case competitorsMsg:
+		m.status.others, m.status.scanned = msg, true
+		return m, nil
+	case statusPage:
+		m.status.page = string(msg)
+		return m, nil
+	case statusTick:
+		if m.activeTab != tabStatus {
+			m.status.looping = false
+			return m, nil
+		}
+		return m, tea.Batch(readStatus, statusTickCmd())
+	case exitStateMsg:
+		if m.flow.exitStates != nil {
+			m.flow.exitStates[msg.name] = msg.state
+		}
 		return m, nil
 	case openGenMsg:
 		return m.openGen(), nil
@@ -271,65 +347,93 @@ func (m mainModel) View() string {
 	if m.quitting {
 		return sOK.Render("Goodbye.\n")
 	}
+	top, page, bottom := m.parts()
+	shown, _ := window(page, m.room(top, bottom), m.scroll)
+	return top + shown + "\n" + bottom
+}
 
-	var b strings.Builder
-	contentWidth := m.width
-	if contentWidth < 80 {
-		contentWidth = 80
+// room is how many lines are left for the page.
+func (m mainModel) room(top, bottom string) int {
+	return m.height - strings.Count(top, "\n") - lipgloss.Height(bottom)
+}
+
+// parts returns what is above the page, the page, and what is below it. Only
+// the page scrolls, so the tabs and keys are always visible.
+func (m mainModel) parts() (top, page, bottom string) {
+	contentWidth := max(m.width, 80)
+	top = m.renderBanner() + "\n" + m.renderTabBar() + "\n\n"
+	if m.flow.kind == ovLog {
+		top += m.logHead(contentWidth)
 	}
-
-	// ── Banner ──
-	banner := m.renderBanner()
-	b.WriteString(banner)
-	b.WriteString("\n")
-
-	// ── Tab bar ──
-	b.WriteString(m.renderTabBar())
-	b.WriteString("\n\n")
-
-	// ── Tab content (a modal replaces it while open) ──
 	switch {
-	case m.flow.kind != ovNone:
-		b.WriteString(m.viewOverlay(contentWidth))
+	case m.flow.kind != ovNone: // a modal replaces the page while open
+		page = m.viewOverlay(contentWidth)
 	case m.activeTab == tabDashboard:
-		b.WriteString(m.dashboard.View(contentWidth))
+		page = m.dashboard.View(contentWidth)
 	case m.activeTab == tabIdentity:
-		b.WriteString(m.identity.View(contentWidth))
+		page = m.identity.View(contentWidth)
 	case m.activeTab == tabTunnel:
-		b.WriteString(m.tunnel.View(contentWidth))
+		page = m.tunnel.View(contentWidth)
 	case m.activeTab == tabTraffic:
-		b.WriteString(m.traffic.View(contentWidth))
+		page = m.traffic.View(contentWidth)
 	case m.activeTab == tabStatus:
-		b.WriteString(m.status.View(contentWidth))
+		page = m.status.View(contentWidth)
 	}
-
-	b.WriteString("\n")
-
-	// ── Result line ──
 	if m.lastMsg != "" {
 		if m.lastOK {
-			b.WriteString(sOK.Render("  \u2713 " + m.lastMsg))
+			bottom = sOK.Render("  \u2713 "+truncate(m.lastMsg, m.width-6)) + "\n"
 		} else {
-			b.WriteString(sFail.Render("  \u2717 " + m.lastMsg))
+			bottom = sFail.Render("  \u2717 "+truncate(m.lastMsg, m.width-6)) + "\n"
 		}
-		b.WriteString("\n")
 	}
+	if m.flow.kind != ovNone { // the window lists its own keys
+		return top, page, bottom
+	}
+	return top, page, bottom + m.renderHelpBar()
+}
 
-	// ── Help bar ──
-	b.WriteString("\n")
-	b.WriteString(m.renderHelpBar())
-	b.WriteString("\n")
-
-	return b.String()
+// scrolled moves the page. The arrows and j/k do it on tabs that have nothing
+// to select.
+func (m mainModel) scrolled(key string) (mainModel, bool) {
+	top, page, bottom := m.parts()
+	room := m.room(top, bottom)
+	_, at := window(page, room, m.scroll)
+	arrows := m.flow.kind == ovNone && (m.activeTab == tabStatus || m.activeTab == tabDashboard)
+	switch {
+	case key == "pgdown":
+		at += max(room-3, 1)
+	case key == "pgup":
+		at -= max(room-3, 1)
+	case arrows && (key == "down" || key == "j"):
+		at++
+	case arrows && (key == "up" || key == "k"):
+		at--
+	case arrows && (key == "home" || key == "g"):
+		at = 0
+	case arrows && (key == "end" || key == "G"):
+		at = strings.Count(page, "\n") + 1
+	default:
+		return m, false
+	}
+	_, m.scroll = window(page, room, at)
+	return m, true
 }
 
 // enterTab runs whenever the active tab changes: it restarts a frozen
 // spinner and starts the live-tunnel refresh loop on the Tunnel tab.
 func (m *mainModel) enterTab() tea.Cmd {
+	m.scroll = 0
 	cmds := []tea.Cmd{m.restartSpinnerIfNeeded()}
 	if m.activeTab == tabTunnel && !m.liveLoop {
 		m.liveLoop = true
 		cmds = append(cmds, fetchLiveCmd(), liveTickCmd())
+	}
+	if m.activeTab == tabStatus {
+		cmds = append(cmds, scanCompetitors, readStatus)
+		if !m.status.looping {
+			m.status.looping = true
+			cmds = append(cmds, statusTickCmd())
+		}
 	}
 	return tea.Batch(cmds...)
 }
@@ -342,8 +446,13 @@ func (m mainModel) withTunnel(opts spoofer.Options, proto string) (spoofer.Optio
 	}
 	opts.Tunnel = proto
 	opts.TunnelMode = m.tunnel.modeFor(proto)
+	opts.TunnelThrough, opts.TunnelWrap = m.tunnel.hops(), wrapChoices[m.tunnel.wrap]
 	if prof != nil {
 		opts.TunnelCfg = prof.ConfigPath
+	}
+	if takesOptions(proto, opts.TunnelMode) {
+		opts.TunnelKill, opts.TunnelTrial = m.tunnel.kill, m.tunnel.kill
+		opts.TunnelWith = sideChoices[m.tunnel.side]
 	}
 	return opts, prof, ""
 }
@@ -415,6 +524,9 @@ func (m mainModel) renderHelpBar() string {
 		{"S", "Scan"},
 		{"L", "Last result"},
 		{"B", "Boot"},
+		{"E", "Exits"},
+		{"O", "Browser"},
+		{"V", "Log"},
 		{"Tab", "Switch"},
 		{"1-5", "Jump"},
 		{"\u2191\u2193/jk", "Nav"},
@@ -438,7 +550,7 @@ func (m mainModel) renderHelpBar() string {
 		parts = append(parts,
 			sCursor.Render("["+k.key+"]")+sHelpBar.Render(k.desc))
 	}
-	return "  " + strings.Join(parts, "  ")
+	return wrapParts(parts, max(m.width, 40))
 }
 
 // summariseResults collapses results into a single status line.

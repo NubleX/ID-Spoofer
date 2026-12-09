@@ -130,10 +130,10 @@ func (m dashboardModel) View(width int) string {
 func (m dashboardModel) renderInterfaces(ns *netrecon.NetworkState, width int) string {
 	var b strings.Builder
 	b.WriteString(sPanelTitle.Render("  INTERFACES") + "\n")
-	b.WriteString(sSeparator.Render("  " + strings.Repeat("\u2500", min(width-4, 76))) + "\n")
+	b.WriteString(sSeparator.Render("  "+strings.Repeat("\u2500", min(width-4, 76))) + "\n")
 
 	// Header.
-	hdr := fmt.Sprintf("  %-18s %-7s %-22s %-19s %s",
+	hdr := columns("  %-18s %-7s %-22s %-19s %s",
 		sTableHeader.Render("NAME"),
 		sTableHeader.Render("STATE"),
 		sTableHeader.Render("IP ADDRESS"),
@@ -163,7 +163,7 @@ func (m dashboardModel) renderInterfaces(ns *netrecon.NetworkState, width int) s
 
 		typeSt := sTableDim.Render(iface.Type)
 
-		b.WriteString(fmt.Sprintf("  %-18s %s %-22s %-19s %s\n",
+		b.WriteString(columns("  %-18s %s %-22s %-19s %s\n",
 			sTableRow.Render(iface.Name),
 			state,
 			sTableRow.Render(truncate(ip, 22)),
@@ -172,7 +172,7 @@ func (m dashboardModel) renderInterfaces(ns *netrecon.NetworkState, width int) s
 
 		// Show additional IPs indented.
 		for i := 1; i < len(iface.IPs) && i < 3; i++ {
-			b.WriteString(fmt.Sprintf("  %-18s %7s %-22s\n",
+			b.WriteString(columns("  %-18s %7s %-22s\n",
 				"", "", sTableDim.Render(iface.IPs[i])))
 		}
 	}
@@ -265,7 +265,7 @@ func (m dashboardModel) renderPorts(ns *netrecon.NetworkState, maxWidth int) str
 			if p.Process != "" {
 				proc = fmt.Sprintf("%s (%d)", p.Process, p.PID)
 			}
-			b.WriteString(fmt.Sprintf("  %-5s %-22s %s\n",
+			b.WriteString(columns("  %-5s %-22s %s\n",
 				sTableDim.Render(p.Protocol),
 				sTableRow.Render(truncate(p.Address, 22)),
 				sTableDim.Render(proc)))

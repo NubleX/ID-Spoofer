@@ -6,32 +6,58 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/config"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/profile"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/tunnel"
 )
 
 // DefaultPath is where the boot profile lives.
-const DefaultPath = "/etc/idspoof/boot.yaml"
+var DefaultPath = config.DefaultBootPath
 
 // Config is the boot profile. The zero value does nothing.
 type Config struct {
-	MAC     bool   `yaml:"mac"`
-	Persona string `yaml:"persona"` // windows, macos, ios, linux, android, or "" for none
-	SysInfo bool   `yaml:"sysinfo"`
-	Tunnel  string `yaml:"tunnel"`  // key in tunnel.Registry, or ""
-	Profile string `yaml:"profile"` // saved tunnel profile name
-	Mode    string `yaml:"mode"`    // transparent or socks
+	// Switch is "false" to switch everything off. Anything else is on.
+	Switch   string `yaml:"enabled,omitempty"`
+	Hostname bool   `yaml:"hostname"`
+	MAC      bool   `yaml:"mac"`
+	Persona  string `yaml:"persona"` // windows, macos, ios, linux, android, or "" for none
+	SysInfo  bool   `yaml:"sysinfo"`
+	Tunnel   string `yaml:"tunnel"`  // key in tunnel.Registry, or ""
+	Profile  string `yaml:"profile"` // saved tunnel profile name
+	Mode     string `yaml:"mode"`    // transparent or socks
+	// KillSwitch blocks everything that does not use the tunnel. It was
+	// confirmed when the profile was saved.
+	KillSwitch bool `yaml:"kill_switch,omitempty"`
+}
+
+// Default is what happens without a file: a new identity at every boot on
+// Linux, where nothing of it reaches the disk, and nothing elsewhere.
+func Default() Config {
+	if runtime.GOOS != "linux" {
+		return Config{}
+	}
+	return Config{Hostname: true, MAC: true, Persona: "windows"}
+}
+
+// LoadOrDefault reads the file, or returns Default when there is none.
+func LoadOrDefault(path string) (c Config, isDefault bool, err error) {
+	if _, e := os.Stat(path); os.IsNotExist(e) {
+		return Default(), true, nil
+	}
+	c, err = Load(path)
+	return c, false, err
 }
 
 var personas = map[string]bool{"windows": true, "macos": true, "ios": true, "linux": true, "android": true}
 
 // Enabled reports whether the profile asks for anything.
 func (c Config) Enabled() bool {
-	return c.MAC || c.Persona != "" || c.SysInfo || c.Tunnel != ""
+	return c.Switch != "false" && (c.Hostname || c.MAC || c.Persona != "" || c.SysInfo || c.Tunnel != "")
 }
 
 // Validate checks every field so a hand-edited file cannot start something
@@ -39,6 +65,12 @@ func (c Config) Enabled() bool {
 func (c Config) Validate() error {
 	if c.Persona != "" && !personas[c.Persona] {
 		return fmt.Errorf("persona %q is not one of windows, macos, ios, linux, android", c.Persona)
+	}
+	if c.Switch != "" && c.Switch != "true" && c.Switch != "false" {
+		return fmt.Errorf("enabled must be true or false")
+	}
+	if c.KillSwitch && (c.Tunnel == "" || c.Mode == string(tunnel.ModeSocks)) {
+		return fmt.Errorf("kill_switch needs a tunnel in transparent mode")
 	}
 	switch c.Mode {
 	case "", string(tunnel.ModeTransparent), string(tunnel.ModeSocks):
@@ -69,6 +101,9 @@ func (c Config) Summary() string {
 		return "nothing (daemon idles)"
 	}
 	var p []string
+	if c.Hostname {
+		p = append(p, "hostname")
+	}
 	if c.MAC {
 		p = append(p, "MAC")
 	}
@@ -82,6 +117,9 @@ func (c Config) Summary() string {
 		t := c.Tunnel
 		if c.Profile != "" {
 			t += " (" + c.Profile + ")"
+		}
+		if c.KillSwitch {
+			t += " with kill switch"
 		}
 		p = append(p, t)
 	}
@@ -122,7 +160,7 @@ func Save(path string, c Config) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append([]byte("# written by the idspoof TUI\n"), raw...), 0o600); err != nil {
+	if err := os.WriteFile(tmp, append([]byte("# written by idspoof\n"), raw...), 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)

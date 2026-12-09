@@ -31,11 +31,11 @@ var identityItems = []checkItem{
 		descTitle: "MAC Address Spoofing",
 		separator: true, section: "Identity",
 		description: "Randomizes the hardware (MAC) address on\nevery network interface using locally-\nadministered unicast addresses (02:xx:...).\n\nDefeats MAC-based device tracking on the\nLAN. No external tools required \u2014 uses\na direct kernel ioctl (SIOCSIFHWADDR).",
-		checked: true,
+		checked:     true,
 	},
 	{
 		label: "System Info Display", opKey: "sysinfo",
-		descTitle: "System Info Display",
+		descTitle:   "System Info Display",
 		description: "Generates a randomized hardware profile:\nmanufacturer, product name, and serial\nnumber \u2014 then logs it.\n\nDisplay-only: DMI/SMBIOS tables are\nread-only in Linux without specialized\nfirmware tools.",
 	},
 
@@ -45,31 +45,31 @@ var identityItems = []checkItem{
 		descTitle: "No Network Persona",
 		separator: true, section: "Network Persona",
 		description: "Do not change the TCP/IP fingerprint.\n\nNo sysctl writes, no iptables chain,\nno NFQUEUE rewriter, no DHCP changes.\n\nPick this to change only the MAC\naddress, the system profile or the\ntunnel.",
-		checked: true,
+		checked:     true,
 	},
 	{
 		label: "Windows 10/11", opKey: "persona-windows", group: "persona",
-		descTitle: "Windows 10/11 Persona",
+		descTitle:   "Windows 10/11 Persona",
 		description: "Projects a Windows 10/11 TCP/IP identity\nat the wire level. Five layers activate:\n\n\u2022 sysctl: TTL=128, timestamps=0,\n  wscale=8, SACK=1, ECN=0\n\u2022 iptables IDSPOOF_NETEMU chain:\n  MSS clamped to 1460 on SYN packets\n\u2022 NFQUEUE queue 42: rewrites IP ID\n  and TCP options to Windows layout\n\u2022 DHCP: Windows hostname + vendor\n  class \"MSFT 5.0\" (Option 60)\n\u2022 mDNS: Avahi stopped\n\np0f: *:128:0:*:65535,8:mss,nop,ws,\n     nop,nop,sok:df,id+:0",
 	},
 	{
 		label: "macOS (Sonoma+)", opKey: "persona-macos", group: "persona",
-		descTitle: "macOS Persona",
+		descTitle:   "macOS Persona",
 		description: "Projects a macOS Sonoma+ TCP/IP identity.\n\n\u2022 TTL=64, TCP timestamps ENABLED\n\u2022 TCP options: MSS,NOP,WScale,NOP,\n  NOP,Timestamps,SACKPermitted\n\u2022 DHCP: Mac-style hostname,\n  no vendor class\n\u2022 mDNS/Bonjour: Avahi left running\n\np0f: *:64:0:*:65535,8:mss,nop,ws,\n     nop,nop,ts,sok,eol+1:df,id+:0",
 	},
 	{
 		label: "Linux (Ubuntu/Arch/Fedora)", opKey: "persona-linux", group: "persona",
-		descTitle: "Linux Persona",
+		descTitle:   "Linux Persona",
 		description: "Projects a modern Linux TCP/IP identity.\n\n\u2022 sysctl: TTL=64, timestamps=1,\n  wscale=7, SACK=1, ECN=2\n\u2022 NFQUEUE: TCP options in kernel\n  order: MSS,SACK,TS,NOP,WScale\n\u2022 DHCP: distro-style hostname\n  (ubuntu-desktop, archlinux...)\n\u2022 Avahi/mDNS: left running\n\np0f: *:64:0:*:29200,7:mss,sackOK,\n     ts,nop,ws:df,id+:0",
 	},
 	{
 		label: "iOS 17+ (iPhone/iPad)", opKey: "persona-ios", group: "persona",
-		descTitle: "iOS Persona",
+		descTitle:   "iOS Persona",
 		description: "Projects an iOS 17+ fingerprint.\nNearly identical to macOS with\none key difference:\n\n\u2022 Window scale factor: 16 (vs 8)\n\nDHCP hostname uses iOS-style format\n(\"Users-iPhone\", \"Admins-iPad\").\nAll other params match macOS:\nTTL=64, timestamps, Bonjour.",
 	},
 	{
 		label: "Android 12+ (Phone/Tablet)", opKey: "persona-android", group: "persona",
-		descTitle: "Android Persona",
+		descTitle:   "Android Persona",
 		description: "Projects an Android 12+ network\nidentity at the wire level.\n\nAndroid uses the Linux kernel so\nTCP options order is identical, but\nparameters differ:\n\n\u2022 sysctl: TTL=64, timestamps=1,\n  wscale=8, ECN=0 (ROM default)\n\u2022 NFQUEUE: MSS,SACK,TS,NOP,WScale\n  (Linux kernel order)\n\u2022 DHCP: android-XXXXXXXXXXXXXXXX\n  style hostname\n\u2022 mDNS: left running\n\np0f: *:64:0:*:65535,8:mss,sackOK,\n     ts,nop,ws:df,id+:0",
 	},
 
@@ -79,7 +79,7 @@ var identityItems = []checkItem{
 		descTitle: "Auto-revert Guard",
 		separator: true, section: "Safety",
 		description: "After a change that can affect your\nconnection (MAC, persona, tunnel), a\n30 second countdown starts.\n\nPress Y to keep the change. If you\ndo nothing, or press N, everything is\nrestored automatically.\n\nTurn this off only if you can recover\nthe network some other way.",
-		checked: true,
+		checked:     true,
 	},
 }
 

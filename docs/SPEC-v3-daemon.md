@@ -1,6 +1,8 @@
 # ID-Spoofer v3 spec: idspoofd, transport fabric, virtual NICs, TUI control
 
-Status: approved draft. Shipped in v2.0.8: the tun2socks tunnel (phase 0), TUI parity slice 1, a boot supervisor (`idspoof daemon`, a lite version of phase 1 without IPC), and .deb/.rpm packaging. Not built: the IPC API, virtual NIC management, composition and policy routing, the sing-box compiler, macOS and Windows service hosts.
+Status: approved draft. Shipped in v2.0.8: the tun2socks tunnel (phase 0), TUI parity slice 1, a boot supervisor (`idspoof daemon`, a lite version of phase 1 without IPC), and .deb/.rpm packaging. Shipped in v2.0.9: an own transport engine instead of the sing-box compiler (`internal/vpn`, gVisor and wireguard-go), policy routing and one TUN device on three systems, chaining of Tor over WireGuard, failover, kill switch, macOS and Windows service hosts, and a local control socket per VPN session. Not built: the IPC API for an unprivileged user, virtual NIC management, per-application rules, mesh and dVPN transports.
+
+Differences from this draft, decided for 2.0.9: the host name is changed at boot (never in a running session), and the "no third-party prebuilt binaries" rule has one exception, WireGuard's signed `wintun.dll` in the Windows zip, checked by SHA-256, because Windows has no other TUN driver.
 
 ## Context
 
@@ -67,7 +69,7 @@ Non-goals
 - No web UI or Wails desktop app in this line (decided: TUI only). The API is kept stable so a UI can be added later without changes to the daemon.
 - No embedded multi-protocol engine in phase 1 (see sing-box decision).
 - No claim of anonymity guarantees, no traffic-correlation resistance claims.
-- No packaging of third-party prebuilt binaries.
+- No packaging of third-party prebuilt binaries, except `wintun.dll` on Windows.
 
 ## Architecture
 

@@ -1,0 +1,4 @@
+// After every package operation: warn if an update brought back something that
+// sets the MAC address, hostname or TCP fingerprint. It changes nothing, and it
+// says nothing unless `idspoof takeover` was used on this machine.
+DPkg::Post-Invoke { "if [ -x /usr/bin/idspoof ]; then /usr/bin/idspoof takeover --after-update || true; fi"; };

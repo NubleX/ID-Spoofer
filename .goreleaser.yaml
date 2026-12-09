@@ -5,6 +5,7 @@ project_name: idspoof
 before:
   hooks:
     - sh -c "cd idspoof && go mod tidy"
+    - sh idspoof/packaging/wintun.sh
 
 builds:
   - id: idspoof
@@ -16,6 +17,21 @@ builds:
     goos:
       - linux
       - darwin
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.Version={{.Version}}
+      - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.Commit={{.Commit}}
+      - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.BuildDate={{.Date}}
+  - id: idspoof-windows
+    main: ./cmd/idspoof
+    dir: idspoof
+    binary: idspoof
+    env:
+      - CGO_ENABLED=0
+    goos:
       - windows
     goarch:
       - amd64
@@ -25,15 +41,45 @@ builds:
       - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.Version={{.Version}}
       - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.Commit={{.Commit}}
       - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.BuildDate={{.Date}}
+  # For Termux on a phone: `idspoof exit deploy` looks for this one.
+  - id: idspoof-android
+    main: ./cmd/idspoof
+    dir: idspoof
+    binary: idspoof
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - android
+    goarch:
+      - arm64
+    ldflags:
+      - -s -w
+      - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.Version={{.Version}}
+      - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.Commit={{.Commit}}
+      - -X github.com/NubleX/ID-Spoofer/idspoof/internal/config.BuildDate={{.Date}}
 
 archives:
+  # wintun.dll is WireGuard's signed driver library; full mode needs it.
+  - id: windows
+    ids:
+      - idspoof-windows
+    formats:
+      - zip
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    wrap_in_directory: true
+    files:
+      - README.md
+      - LICENSE
+      - src: "idspoof/packaging/wintun/{{ .Arch }}/wintun.dll"
+        dst: wintun.dll
+      - src: idspoof/packaging/wintun/wintun-LICENSE.txt
+        dst: wintun-LICENSE.txt
   - id: default
+    ids:
+      - idspoof
+      - idspoof-android
     formats:
       - tar.gz
-    format_overrides:
-      - goos: windows
-        formats:
-          - zip
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     wrap_in_directory: true
     files:
@@ -44,6 +90,8 @@ archives:
         info: {mode: 0755}
       - src: idspoof/packaging/systemd/idspoof.service
         dst: packaging/systemd/idspoof.service
+      - src: idspoof/packaging/sysusers/idspoof.conf
+        dst: packaging/sysusers/idspoof.conf
       - src: idspoof/packaging/idspoof.desktop
         dst: packaging/idspoof.desktop
       - src: idspoof/packaging/icons/*.png
@@ -67,9 +115,9 @@ nfpms:
     homepage: https://idarti.com
     maintainer: NubleX <id@idarti.com>
     description: |-
-      Identity spoofing toolkit with a boot daemon and terminal UI.
-      Randomises MAC addresses, projects an OS network persona, and runs
-      tunnels (Tor, WireGuard, I2P, Shadowsocks, QUIC, tun2socks).
+      Identity spoofing toolkit and VPN client with a terminal UI.
+      Gives the machine a new host name, MAC address and network persona at
+      every start, and connects through WireGuard, Tor, I2P, SSH or a proxy.
     license: GPL-3.0-or-later
     section: net
     priority: optional
@@ -77,9 +125,23 @@ nfpms:
     recommends:
       - iproute2
       - iptables
+      - nftables
+    suggests:
+      - tor
+      - i2pd
     contents:
       - src: idspoof/packaging/systemd/idspoof.service
         dst: /usr/lib/systemd/system/idspoof.service
+        file_info:
+          mode: 0644
+      - src: idspoof/packaging/sysusers/idspoof.conf
+        dst: /usr/lib/sysusers.d/idspoof.conf
+        file_info:
+          mode: 0644
+      - src: idspoof/packaging/apt/99idspoof
+        dst: /etc/apt/apt.conf.d/99idspoof
+        type: config
+        packager: deb
         file_info:
           mode: 0644
       - src: idspoof/packaging/idspoof.desktop
@@ -113,6 +175,10 @@ nfpms:
     scripts:
       postinstall: idspoof/packaging/scripts/postinstall.sh
       preremove: idspoof/packaging/scripts/preremove.sh
+
+# Test builds sort between the last release and the next one.
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
 
 checksum:
   name_template: "checksums.txt"

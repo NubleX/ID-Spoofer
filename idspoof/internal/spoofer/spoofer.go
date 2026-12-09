@@ -2,9 +2,11 @@
 package spoofer
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/hostname"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/logging"
@@ -15,6 +17,7 @@ import (
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/state"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/tunnel"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/ui"
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/vpn"
 )
 
 // Orchestrator runs selected spoofing operations using the platform's spoofers.
@@ -92,17 +95,24 @@ func (o *Orchestrator) MACTargets() []string {
 }
 
 // TunnelStatus reports the running tunnel, including one started by an
-// earlier idspoof invocation (tun2socks tracks itself by pidfile).
+// earlier idspoof invocation.
 func (o *Orchestrator) TunnelStatus() tunnel.Status {
 	if st := o.tunnelM.CurrentStatus(); st.Running {
 		return st
 	}
-	if proto, _ := o.state.Get("TUNNEL_PROTOCOL"); proto == "tun2socks" {
-		if t := tunnel.Get(proto); t != nil {
-			return t.Status()
-		}
+	if st := tunnel.Session(); st.Running {
+		return st
+	}
+	if t := o.savedTunnel(); t != nil {
+		return t.Status()
 	}
 	return tunnel.Status{Protocol: "none"}
+}
+
+// savedTunnel returns the tunnel recorded by whichever command started it.
+func (o *Orchestrator) savedTunnel() tunnel.Tunnel {
+	proto, _ := o.state.Get("TUNNEL_PROTOCOL")
+	return tunnel.Get(proto)
 }
 
 // --- MAC ---
@@ -147,6 +157,14 @@ func (o *Orchestrator) applyMAC(dry, quiet bool) Result {
 		return Result{Operation: OpMAC, Err: err}
 	}
 
+	// Record the interfaces that now carry spoofed MACs so status can
+	// mark a live MAC as spoofed only when it matches a value we set.
+	if len(changed) > 0 {
+		if err := o.state.Set("SPOOFED_MACS", mac.InterfacesToStateString(changed)); err != nil {
+			o.logger.Warn("could not persist spoofed MACs", "err", err)
+		}
+	}
+
 	if !quiet {
 		ui.Progress("MAC address spoofing complete", 100)
 	}
@@ -159,15 +177,10 @@ func (o *Orchestrator) applyMAC(dry, quiet bool) Result {
 }
 
 func (o *Orchestrator) restoreMAC(quiet bool) Result {
-	origStr, ok := o.state.Get("ORIG_MACS")
-	if !ok || origStr == "" {
-		return Result{Operation: OpMAC, Success: true, Details: "no saved MAC state"}
-	}
-
+	// Without saved addresses there may still be a policy of the boot identity
+	// to remove, so an empty list goes on.
+	origStr, _ := o.state.Get("ORIG_MACS")
 	ifaces := mac.InterfacesFromStateString(origStr)
-	if len(ifaces) == 0 {
-		return Result{Operation: OpMAC, Success: true, Details: "no saved MAC state"}
-	}
 
 	ms := o.plat.MACSpoofer()
 	if err := ms.Restore(ifaces); err != nil {
@@ -175,6 +188,7 @@ func (o *Orchestrator) restoreMAC(quiet bool) Result {
 	}
 	// Restored: drop the baseline so the next apply records fresh originals.
 	o.state.Delete("ORIG_MACS")
+	o.state.Delete("SPOOFED_MACS") // live MACs are original again
 	if !quiet {
 		ui.Progress("MAC addresses restored", 100)
 	}
@@ -186,6 +200,18 @@ func (o *Orchestrator) restoreMAC(quiet bool) Result {
 func (o *Orchestrator) applyNetIdent(opts Options) Result {
 	dry, quiet := opts.DryRun, opts.Quiet
 	ns := o.plat.NetIdentSpoofer()
+	// The Linux spoofer tracks its NFQUEUE rewriter daemon via a pid file
+	// in the state directory — tell it where that is.
+	if sd, ok := ns.(netident.StateDirAware); ok {
+		sd.SetStateDir(o.state.Dir())
+	}
+
+	// A caller that runs the rewriter under an external process manager
+	// (a systemd service) keeps the NFQUEUE rule but skips spawning the
+	// detached helper.
+	if rsc, ok := ns.(netident.RewriterSpawnControl); ok {
+		rsc.SetNoDaemon(opts.NoDaemon)
+	}
 
 	// Snapshot current state for rollback.
 	snap, err := ns.Current()
@@ -193,16 +219,24 @@ func (o *Orchestrator) applyNetIdent(opts Options) Result {
 		return Result{Operation: OpNetIdent, Err: fmt.Errorf("reading current state: %w", err)}
 	}
 
-	// Persist snapshot values to state file for later restore.
-	o.state.Set("ORIG_TTL", itoa(snap.TTL))
-	o.state.Set("ORIG_TCP_TIMESTAMPS", itoa(snap.TCPTimestamps))
-	o.state.Set("ORIG_TCP_WINDOW_SCALING", itoa(snap.TCPWindowScaling))
-	o.state.Set("ORIG_TCP_SACK", itoa(snap.TCPSACK))
-	o.state.Set("ORIG_TCP_ECN", itoa(snap.TCPECN))
-	o.state.Set("ORIG_RMEM_DEFAULT", itoa(snap.RmemDefault))
-	o.state.Set("ORIG_RMEM_MAX", itoa(snap.RmemMax))
-	o.state.Set("ORIG_WMEM_DEFAULT", itoa(snap.WmemDefault))
-	o.state.Set("ORIG_WMEM_MAX", itoa(snap.WmemMax))
+	// Persist original values to the state file for a later restore —
+	// but only capture them on the FIRST apply. When a persona is
+	// already active (re-apply without a restore in between), the live
+	// values are the spoofed ones; overwriting the saved baseline with
+	// them would make every later restore "restore" the persona's
+	// values, leaving the system fingerprinted forever.
+	if _, exists := o.state.Get("ORIG_TTL"); !exists {
+		o.state.Set("ORIG_TTL", itoa(snap.TTL))
+		o.state.Set("ORIG_TCP_TIMESTAMPS", itoa(snap.TCPTimestamps))
+		o.state.Set("ORIG_TCP_WINDOW_SCALING", itoa(snap.TCPWindowScaling))
+		o.state.Set("ORIG_TCP_SACK", itoa(snap.TCPSACK))
+		o.state.Set("ORIG_TCP_ECN", itoa(snap.TCPECN))
+		o.state.Set("ORIG_TCP_RFC1337", itoa(snap.TCPRFC1337))
+		o.state.Set("ORIG_RMEM_DEFAULT", itoa(snap.RmemDefault))
+		o.state.Set("ORIG_RMEM_MAX", itoa(snap.RmemMax))
+		o.state.Set("ORIG_WMEM_DEFAULT", itoa(snap.WmemDefault))
+		o.state.Set("ORIG_WMEM_MAX", itoa(snap.WmemMax))
+	}
 	o.state.Set("STATE_VERSION", "2")
 
 	// Determine persona type (default to Windows).
@@ -211,26 +245,17 @@ func (o *Orchestrator) applyNetIdent(opts Options) Result {
 		pt = netident.PersonaWindows
 	}
 
-	// Generate OS-appropriate hostname for DHCP announcement.
-	var dhcpHostname string
-	var persona netident.Persona
-	switch pt {
-	case netident.PersonaMacOS:
-		dhcpHostname = hostname.GenerateRandomMacOS()
-		persona = netident.MacOSPersona(dhcpHostname)
-	case netident.PersonaiOS:
-		dhcpHostname = hostname.GenerateRandomIOS()
-		persona = netident.IOSPersona(dhcpHostname)
-	case netident.PersonaLinux:
-		dhcpHostname = hostname.GenerateRandomLinux()
-		persona = netident.LinuxPersona(dhcpHostname)
-	case netident.PersonaAndroid:
-		dhcpHostname = hostname.GenerateRandomAndroid()
-		persona = netident.AndroidPersona(dhcpHostname)
-	default:
-		dhcpHostname = hostname.GenerateRandom()
-		persona = netident.WindowsPersona(dhcpHostname)
+	// The name announced by DHCP. Where the boot identity is in place it is
+	// the machine's name already.
+	dhcpHostname := opts.Hostname
+	if dhcpHostname == "" {
+		if n, ok := o.state.Get("SPOOFED_HOSTNAME"); ok && n != "" {
+			dhcpHostname = n
+		} else {
+			dhcpHostname = hostname.For(string(pt))
+		}
 	}
+	persona := netident.For(pt, dhcpHostname)
 
 	tsStatus := "disabled"
 	if persona.TCPTimestamps == 1 {
@@ -262,6 +287,7 @@ func (o *Orchestrator) applyNetIdent(opts Options) Result {
 		ui.Progress("Configuring TCP/IP stack + iptables + NFQUEUE...", 50)
 	}
 
+	vpn.Reshape(o.state.Dir(), string(pt)) // a tunnel that is already up
 	if err := ns.Apply(persona); err != nil {
 		o.logger.Warn("network persona applied with warnings", "err", err)
 		return Result{Operation: OpNetIdent, Success: true,
@@ -278,6 +304,10 @@ func (o *Orchestrator) applyNetIdent(opts Options) Result {
 
 func (o *Orchestrator) restoreNetIdent(quiet bool) Result {
 	ns := o.plat.NetIdentSpoofer()
+	// Same for restore: StopRewriterDaemon needs the state directory.
+	if sd, ok := ns.(netident.StateDirAware); ok {
+		sd.SetStateDir(o.state.Dir())
+	}
 
 	// Rebuild snapshot from saved state.
 	snap := &netident.Snapshot{
@@ -288,6 +318,7 @@ func (o *Orchestrator) restoreNetIdent(quiet bool) Result {
 	snap.TCPWindowScaling = atoi(o.stateGet("ORIG_TCP_WINDOW_SCALING", "1"))
 	snap.TCPSACK = atoi(o.stateGet("ORIG_TCP_SACK", "1"))
 	snap.TCPECN = atoi(o.stateGet("ORIG_TCP_ECN", "0"))
+	snap.TCPRFC1337 = atoi(o.stateGet("ORIG_TCP_RFC1337", "1"))
 	snap.RmemDefault = atoi(o.stateGet("ORIG_RMEM_DEFAULT", "212992"))
 	snap.RmemMax = atoi(o.stateGet("ORIG_RMEM_MAX", "212992"))
 	snap.WmemDefault = atoi(o.stateGet("ORIG_WMEM_DEFAULT", "212992"))
@@ -296,6 +327,20 @@ func (o *Orchestrator) restoreNetIdent(quiet bool) Result {
 	if err := ns.Restore(snap); err != nil {
 		return Result{Operation: OpNetIdent, Err: err}
 	}
+
+	// The baseline keys only mean anything while a persona is active:
+	// a successful restore puts the system back at its original values,
+	// so drop them. The next apply re-captures a fresh baseline, and
+	// corrupted or stale saved values cannot survive a cycle.
+	for _, key := range []string{
+		"ORIG_TTL", "ORIG_TCP_TIMESTAMPS", "ORIG_TCP_WINDOW_SCALING",
+		"ORIG_TCP_SACK", "ORIG_TCP_ECN", "ORIG_TCP_RFC1337",
+		"ORIG_RMEM_DEFAULT", "ORIG_RMEM_MAX", "ORIG_WMEM_DEFAULT", "ORIG_WMEM_MAX",
+		"PERSONA_TYPE",
+	} {
+		o.state.Delete(key)
+	}
+	vpn.Reshape(o.state.Dir(), "")
 
 	if !quiet {
 		ui.Progress("Network persona restored to original", 100)
@@ -339,6 +384,9 @@ func (o *Orchestrator) applyTunnel(opts Options) Result {
 	}
 
 	t := tunnel.Get(opts.Tunnel)
+	if why := tunnel.Retired[opts.Tunnel]; why != "" {
+		return Result{Operation: OpTunnel, Err: fmt.Errorf("%s", why)}
+	}
 	if t == nil {
 		return Result{Operation: OpTunnel, Err: fmt.Errorf("unknown tunnel: %s", opts.Tunnel)}
 	}
@@ -357,6 +405,24 @@ func (o *Orchestrator) applyTunnel(opts Options) Result {
 	}
 
 	cfg := map[string]string{"config": opts.TunnelCfg}
+	if opts.TunnelKill {
+		cfg["kill"] = "yes"
+		if opts.TunnelTrial {
+			cfg["kill"] = "trial"
+		}
+	}
+	cfg["with"] = strings.Join(opts.TunnelWith, ",")
+	cfg["wrap"] = opts.TunnelWrap
+	if len(opts.TunnelThrough) > 0 {
+		b, err := json.Marshal(opts.TunnelThrough)
+		if err != nil {
+			return Result{Operation: OpTunnel, Err: err}
+		}
+		cfg["through"] = string(b)
+	}
+	if p, ok := o.state.Get("PERSONA_TYPE"); ok {
+		cfg["persona"] = p
+	}
 	if err := o.tunnelM.Start(opts.Tunnel, mode, cfg); err != nil {
 		return Result{Operation: OpTunnel, Err: err}
 	}
@@ -376,18 +442,24 @@ func (o *Orchestrator) applyTunnel(opts Options) Result {
 func (o *Orchestrator) restoreTunnel(quiet bool) Result {
 	st := o.tunnelM.CurrentStatus()
 	if !st.Running {
-		// A separate `restore` invocation has no in-memory tunnel. tun2socks
-		// tracks its detached helper by pidfile, so stop it from the saved
-		// protocol name instead of reporting "no active tunnel".
-		if proto, _ := o.state.Get("TUNNEL_PROTOCOL"); proto == "tun2socks" {
-			if t := tunnel.Get(proto); t != nil && t.Status().Running {
-				if err := t.Stop(); err != nil {
-					return Result{Operation: OpTunnel, Err: err}
-				}
-				o.state.Set("TUNNEL_PROTOCOL", "")
-				o.state.Set("TUNNEL_MODE", "")
-				return Result{Operation: OpTunnel, Success: true, Details: "tun2socks stopped"}
+		// A separate `restore` invocation has no in-memory tunnel, so stop
+		// the one an earlier command recorded.
+		if t := o.savedTunnel(); t != nil && t.Status().Running {
+			if err := t.Stop(); err != nil {
+				return Result{Operation: OpTunnel, Err: err}
 			}
+			o.state.Set("TUNNEL_PROTOCOL", "")
+			o.state.Set("TUNNEL_MODE", "")
+			return Result{Operation: OpTunnel, Success: true, Details: t.Name() + " stopped"}
+		}
+		// After a failover the session runs another type than the recorded one.
+		if s := tunnel.Session(); s.Running {
+			if err := tunnel.Get(s.Protocol).Stop(); err != nil {
+				return Result{Operation: OpTunnel, Err: err}
+			}
+			o.state.Set("TUNNEL_PROTOCOL", "")
+			o.state.Set("TUNNEL_MODE", "")
+			return Result{Operation: OpTunnel, Success: true, Details: s.Protocol + " stopped"}
 		}
 		return Result{Operation: OpTunnel, Success: true, Details: "no active tunnel"}
 	}
@@ -425,5 +497,5 @@ func (o *Orchestrator) stateGet(key, fallback string) string {
 	return fallback
 }
 
-func itoa(v int) string      { return strconv.Itoa(v) }
-func atoi(s string) int      { v, _ := strconv.Atoi(s); return v }
+func itoa(v int) string { return strconv.Itoa(v) }
+func atoi(s string) int { v, _ := strconv.Atoi(s); return v }

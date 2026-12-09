@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/vpn"
 )
 
 // Field is one input of a preset form.
@@ -192,7 +194,7 @@ func allPresets() []Preset {
 	ps = append(ps, Preset{
 		ID: "wg-client", Title: "WireGuard client",
 		Desc:    "Standard wg-quick config, generated from the fields.",
-		Tunnels: []string{"wireguard", "lwo", "tor-over-vpn", "vpn-over-tor"},
+		Tunnels: []string{"wireguard", "tor-over-vpn"},
 		Fields:  wgFields,
 		Render:  renderWG(wgFields),
 	})
@@ -269,7 +271,81 @@ func allPresets() []Preset {
 			return string(raw), err
 		},
 	})
-	return ps
+
+	// yamlPreset renders its answers as YAML, leaving out empty ones. The vpn
+	// package checks the values.
+	yamlPreset := func(id, tunnelName, title, desc string, fields []Field, build func(map[string]string) (map[string]any, error)) Preset {
+		return Preset{ID: id, Title: title, Desc: desc, Tunnels: []string{tunnelName}, Fields: fields,
+			Render: func(vals map[string]string) (string, error) {
+				v, err := checkValues(fields, vals)
+				if err != nil {
+					return "", err
+				}
+				m, err := build(v)
+				if err != nil {
+					return "", err
+				}
+				raw, err := yaml.Marshal(m)
+				if err != nil {
+					return "", err
+				}
+				body := string(raw)
+				if len(m) == 0 {
+					body = "# defaults\n"
+				}
+				return body, vpn.Check(tunnelName, body)
+			}}
+	}
+	plain := func(keys ...string) func(map[string]string) (map[string]any, error) {
+		return func(v map[string]string) (map[string]any, error) {
+			m := map[string]any{}
+			for _, k := range keys {
+				if v[k] != "" {
+					m[k] = v[k]
+				}
+			}
+			return m, nil
+		}
+	}
+	return append(ps,
+		yamlPreset("ssh-exit", "ssh", "SSH server", "Any server you can log in to with a key.", []Field{
+			{Key: "host", Label: "Server host"},
+			{Key: "port", Label: "Port", Default: "22"},
+			{Key: "user", Label: "User (optional)", Optional: true},
+			{Key: "identity", Label: "Key file, full path (optional)", Optional: true},
+			{Key: "run_as", Label: "Local account whose keys to use (optional)", Optional: true},
+		}, func(v map[string]string) (map[string]any, error) {
+			port, err := strconv.Atoi(v["port"])
+			if err != nil || port < 1 || port > 65535 {
+				return nil, fmt.Errorf("port must be 1-65535")
+			}
+			m, _ := plain("host", "user", "identity", "run_as")(v)
+			m["port"] = port
+			return m, nil
+		}),
+		yamlPreset("tor-snowflake", "tor", "Tor through Snowflake", "Looks like a video call through volunteers' browsers, so the network does not see Tor. Needs snowflake-client.", nil,
+			func(map[string]string) (map[string]any, error) { return map[string]any{"bridge": "snowflake"}, nil }),
+		yamlPreset("tor-obfs4", "tor", "Tor through obfs4 bridges", "Looks like random bytes, so the network does not see Tor. Uses the public bridges of Tor Browser. Needs lyrebird or obfs4proxy.", nil,
+			func(map[string]string) (map[string]any, error) { return map[string]any{"bridge": "obfs4"}, nil }),
+		yamlPreset("tor-options", "tor", "Tor with options", "Choose an exit country, or your own bridges from bridges.torproject.org.", []Field{
+			{Key: "country", Label: "Exit country, e.g. de (optional)", Optional: true},
+			{Key: "bridge", Label: "Bridge line, or snowflake / obfs4 (optional)", Optional: true},
+			{Key: "transport", Label: "Bridge program, full path (optional)", Optional: true},
+		}, func(v map[string]string) (map[string]any, error) {
+			m, _ := plain("country", "transport")(v)
+			switch b := v["bridge"]; b {
+			case "":
+			case "snowflake", "obfs4":
+				m["bridge"] = b
+			default:
+				m["bridges"] = []string{b}
+			}
+			return m, nil
+		}),
+		yamlPreset("i2p-outproxy", "i2p", "I2P with an outproxy", "A volunteer who forwards to the normal web and can see where you go.", []Field{
+			{Key: "outproxy", Label: "Outproxy", Default: "http://exit.stormycloud.i2p"},
+		}, plain("outproxy")),
+	)
 }
 
 func renderWG(fields []Field) func(map[string]string) (string, error) {

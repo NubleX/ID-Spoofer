@@ -1,0 +1,164 @@
+name: Test
+
+on:
+  push:
+    branches: ['dev.*', master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: idspoof
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: idspoof/go.mod
+          cache-dependency-path: idspoof/go.sum
+      - run: go vet ./...
+      - run: go test ${{ runner.os != 'Windows' && '-race' || '' }} ./...
+      - run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/idspoof" ./cmd/idspoof && "$RUNNER_TEMP/idspoof" version
+
+  network:
+    # The client, router, exit and "internet" as namespaces, as real root.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: idspoof
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: idspoof/go.mod
+          cache-dependency-path: idspoof/go.sum
+      - run: sudo apt-get update -q && sudo apt-get install -y -q nftables iptables iproute2 openssh-server openssh-client tcpdump
+      - run: sudo env "PATH=$PATH" test/netns.sh
+
+  live:
+    # The real Tor and I2P networks. They can be slow or down, so a failure
+    # here is a warning and does not fail the run.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: idspoof
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: idspoof/go.mod
+          cache-dependency-path: idspoof/go.sum
+      - run: sudo apt-get update -q && sudo apt-get install -y -q tor i2pd snowflake-client obfs4proxy nftables iproute2 curl python3
+      - run: sudo systemctl stop tor i2pd || true
+      - run: sudo env "PATH=$PATH" test/live.sh
+
+  package:
+    # The release files, built but not published, and the .deb installed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: idspoof/go.mod
+          cache-dependency-path: idspoof/go.sum
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: latest
+          args: release --snapshot --clean
+      - name: Windows zips hold the right wintun.dll, and the .deb installs
+        run: |
+          set -x
+          ls dist
+          for a in amd64 arm64; do
+            zip=$(ls dist/idspoof_*_windows_$a.zip)
+            unzip -l "$zip"
+            unzip -p "$zip" '*/wintun.dll' | cmp - idspoof/packaging/wintun/$a/wintun.dll
+            unzip -l "$zip" | grep -q wintun-LICENSE.txt
+          done
+          ls dist/idspoof_*_android_arm64.tar.gz
+          name=$(hostname)
+          sudo apt-get install -y ./dist/idspoof_*_linux_amd64.deb
+          test "$(hostname)" = "$name"
+          if systemctl is-active idspoof; then exit 1; fi
+          systemctl is-enabled idspoof
+          sudo idspoof boot
+          sudo idspoof status --json >/dev/null
+          sudo apt-get purge -y idspoof
+          if command -v idspoof; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.zip
+            dist/*.tar.gz
+            dist/checksums.txt
+          retention-days: 14
+
+  full:
+    # Full mode changes routes and DNS, so it must be tried on the real
+    # systems. Tor is the only exit that needs no second machine.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: idspoof
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: idspoof/go.mod
+          cache-dependency-path: idspoof/go.sum
+      - run: mkdir bin && CGO_ENABLED=0 go build -o bin/ ./cmd/idspoof
+      - if: runner.os == 'macOS'
+        run: sudo test/boot-os.sh bin/idspoof
+      - if: runner.os == 'Windows'
+        run: test/boot-os.sh bin/idspoof.exe
+      - if: runner.os == 'macOS' && !cancelled()
+        run: brew install --quiet tor && sudo env "PATH=$PATH" test/full-os.sh bin/idspoof
+      - if: runner.os == 'Windows' && !cancelled()
+        run: |
+          packaging/wintun.sh wintun && cp wintun/amd64/wintun.dll bin/
+          curl -sSfLo tor.tgz https://archive.torproject.org/tor-package-archive/torbrowser/16.0.4/tor-expert-bundle-windows-x86_64-16.0.4.tar.gz
+          sha256sum -c - <<'SUMS'
+          a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9  tor.tgz
+          SUMS
+          mkdir torbundle && tar -xzf tor.tgz -C torbundle
+          PATH="$PWD/torbundle/tor:$PATH" test/full-os.sh bin/idspoof.exe

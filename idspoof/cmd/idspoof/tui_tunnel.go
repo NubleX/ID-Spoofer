@@ -25,43 +25,40 @@ var tunnelItems = []checkItem{
 	{
 		label: "Tor", opKey: "tunnel-tor", group: "tunnel",
 		descTitle:   "Tor Network",
-		description: "Routes all traffic through Tor\n(3-hop onion routing).\n\n\u2022 Transparent proxy via iptables\n  or SOCKS5 on 127.0.0.1:9050\n\u2022 High anonymity, moderate speed\n\nRequires: tor binary",
+		description: "Three volunteer relays, free, no account.\n\n\u2022 Slow; TCP only\n\u2022 Some sites block it\n\u2022 Bridges and exit country optional\n\nRequires: tor",
 	},
 	{
 		label: "WireGuard", opKey: "tunnel-wireguard", group: "tunnel",
 		descTitle:   "WireGuard VPN",
-		description: "Fast kernel-level VPN tunnel.\n\n\u2022 ChaCha20 + Poly1305 encryption\n\u2022 Minimal attack surface\n\nRequires: wg-quick binary\nUse --tunnel-config for .conf",
+		description: "Fast and built in: no wg-quick needed.\n\n\u2022 Your own exit, or any provider's .conf\n\u2022 Commands in the file are never run\n\nPress p to paste a .conf, e for your own",
+	},
+	{
+		label: "SSH", opKey: "tunnel-ssh", group: "tunnel",
+		descTitle:   "SSH server as the way out",
+		description: "Any server you can log in to.\n\n\u2022 TCP only\n\u2022 Works where UDP is blocked\n\u2022 Unknown host keys are refused\n\nRequires: ssh",
 	},
 	{
 		label: "I2P / PurpleI2P", opKey: "tunnel-i2p", group: "tunnel",
 		descTitle:   "I2P Anonymity Network",
-		description: "Garlic routing network.\n\n\u2022 SOCKS5 on 127.0.0.1:4447\n\u2022 HTTP proxy on 127.0.0.1:4444\n\u2022 Designed for hidden services\n\nRequires: i2pd binary",
+		description: "Reaches .i2p sites. The normal web only\nthrough a volunteer outproxy.\n\n\u2022 Slow; minutes to find peers\n\nRequires: i2pd",
 	},
 	{
 		label: "Shadowsocks", opKey: "tunnel-shadowsocks", group: "tunnel",
 		descTitle:   "Shadowsocks Proxy",
-		description: "AEAD encrypted proxy.\n\n\u2022 Looks like normal HTTPS\n\u2022 Defeats DPI censorship\n\u2022 Transparent or SOCKS5 mode\n\nRequires: sslocal binary\nUse --tunnel-config for JSON",
+		description: "Encrypted proxy, built in.\n\n\u2022 Hard to tell from random data\n\u2022 TCP and UDP",
 	},
 	{
 		label: "QUIC Tunnel", opKey: "tunnel-quic", group: "tunnel",
 		descTitle:   "QUIC-based Tunnel",
-		description: "UDP-based encrypted tunnel\n(Hysteria2).\n\n\u2022 Anti-DPI obfuscation\n\u2022 Brutal congestion control\n\nRequires: hysteria2 binary\nUse --tunnel-config for YAML",
+		description: "Hysteria2 over UDP, good on lossy lines.\n\nRequires: hysteria",
 	},
-	{
-		label: "LWO (WireGuard Obfs)", opKey: "tunnel-lwo", group: "tunnel",
-		descTitle:   "Lightweight WG Obfuscation",
-		description: "WireGuard with header obfuscation\n(Mullvad-compatible).\n\n\u2022 Defeats WireGuard DPI blocks\n\u2022 Minimal overhead (~0.01ms)\n\nRequires: wg binary + obfuscation\ncapable endpoint",
-	},
+
 	{
 		label: "Tor over VPN", opKey: "tunnel-tor-over-vpn", group: "tunnel",
 		descTitle:   "Tor over VPN",
-		description: "VPN first, then Tor through it.\n\nISP sees: VPN traffic only\nVPN sees: Tor entry node\nTor sees: VPN exit IP\n\nRequires: wg-quick + tor",
+		description: "VPN first, then Tor inside it.\n\nNetwork sees: the VPN\nVPN sees:     Tor traffic\nSites see:    a Tor exit\n\nRequires: tor and a WireGuard .conf",
 	},
-	{
-		label: "VPN over Tor", opKey: "tunnel-vpn-over-tor", group: "tunnel",
-		descTitle:   "VPN over Tor",
-		description: "Tor first, then VPN through Tor.\n\nISP sees: Tor traffic only\nTor exit sees: VPN handshake\nVPN server never learns real IP\n\nRequires: tor + wg-quick",
-	},
+
 	{
 		label: "tun2socks (embedded)", opKey: "tunnel-tun2socks", group: "tunnel",
 		descTitle:   "tun2socks — raw packet pivot",
@@ -79,6 +76,10 @@ type tunnelModel struct {
 	profiles []profile.Profile
 	picked   map[string]string // tunnel -> picked profile name
 	mode     string            // routing mode for new profiles and profile-less tunnels
+	kill     bool              // kill switch for the next start
+	side     int               // index into sideChoices
+	via      string            // profile the next start runs through, or ""
+	wrap     int               // index into wrapChoices
 	note     string
 	noteOK   bool
 	delArm   string // profile name armed for deletion (press d again)
@@ -92,6 +93,7 @@ type (
 	openGenMsg     struct{}
 	startTunnelMsg struct{}
 	stopTunnelMsg  struct{}
+	autoTunnelMsg  struct{}
 )
 
 func newTunnelModel() tunnelModel {
@@ -180,11 +182,12 @@ func (m tunnelModel) Update(msg tea.Msg) (tunnelModel, tea.Cmd) {
 	if !isKey {
 		return m, nil
 	}
-	if k := key.String(); k != "d" {
+	k := strings.ToLower(key.String())
+	if k != "d" {
 		m.delArm = ""
 	}
 	proto := m.cursorProto()
-	switch key.String() {
+	switch k {
 	case "up", "k":
 		if m.cursor > 0 {
 			m.cursor--
@@ -201,6 +204,11 @@ func (m tunnelModel) Update(msg tea.Msg) (tunnelModel, tea.Cmd) {
 			}
 		}
 		it.checked = true
+		// "None" means no tunnel, also for the one that runs now.
+		if it.opKey == "tunnel-none" && m.live.status.Running {
+			m.say(true, "stopping the running tunnel")
+			return m, func() tea.Msg { return stopTunnelMsg{} }
+		}
 	case "left", "h", "right", "l":
 		list := m.profilesFor(proto)
 		if len(list) < 2 {
@@ -274,6 +282,25 @@ func (m tunnelModel) Update(msg tea.Msg) (tunnelModel, tea.Cmd) {
 		m.say(m.testProfile(proto))
 	case "u":
 		return m, func() tea.Msg { return startTunnelMsg{} }
+	case "s":
+		m.kill = !m.kill
+		if m.kill {
+			m.say(true, "kill switch: on for the next start (all-traffic mode)")
+		} else {
+			m.say(true, "kill switch: off for the next start")
+		}
+	case "w":
+		m.side = (m.side + 1) % len(sideChoices)
+	case "v":
+		m.via = m.nextVia(proto)
+	case "c":
+		m.wrap = (m.wrap + 1) % len(wrapChoices)
+	case "f":
+		if len(m.profiles) == 0 {
+			m.say(false, "no saved profile yet: press n, p or e first")
+			break
+		}
+		return m, func() tea.Msg { return autoTunnelMsg{} }
 	case "x":
 		return m, func() tea.Msg { return stopTunnelMsg{} }
 	}
@@ -367,7 +394,7 @@ func (m tunnelModel) View(width int) string {
 	}
 	if focused.opKey != "tunnel-none" {
 		proto := strings.TrimPrefix(focused.opKey, "tunnel-")
-		if proto == "tun2socks" {
+		if proto == "tun2socks" || proto == "wireguard" || proto == "shadowsocks" {
 			rightLines = append(rightLines, "", sOK.Render("✓ Built in, no binary needed"))
 		} else if a, ok := m.avail[proto]; ok && a {
 			rightLines = append(rightLines, "", sOK.Render("✓ Binary found in PATH"))
@@ -414,7 +441,26 @@ func (m tunnelModel) profilePanel() string {
 		}
 		b.WriteString(st.Render("  "+m.note) + "\n")
 	}
-	b.WriteString(sTableDim.Render("  [n]ew  [p]aste  [g]enerate keys  [d]elete  [t]est  [m]ode  [u]p  [x] stop") + "\n")
+	if takesOptions(proto, m.modeFor(proto)) {
+		kill := "off"
+		if m.kill {
+			kill = "on"
+		}
+		side := "nothing"
+		if w := sideChoices[m.side]; len(w) > 0 {
+			side = strings.Join(w, " and ")
+		}
+		b.WriteString(fmt.Sprintf("  kill switch: %s   next to it: %s\n", sChecked.Render(kill), sChecked.Render(side)))
+	}
+	if proto != "" {
+		via := "nothing, straight out"
+		if m.via != "" {
+			via = m.via
+		}
+		b.WriteString(fmt.Sprintf("  through: %s   WireGuard as: %s\n", sChecked.Render(via), sChecked.Render(wrapNames[m.wrap])))
+	}
+	b.WriteString(sTableDim.Render("  [n]ew  [p]aste  [g]enerate keys  [d]elete  [t]est  [m]ode  [s] kill switch  [w] .onion/.i2p  [v] through  [c] WireGuard as") + "\n")
+	b.WriteString(sTableDim.Render("  [u]p  [f] up with failover over all profiles  [x] stop  [e]xits: your own machines") + "\n")
 	return b.String()
 }
 
@@ -433,6 +479,9 @@ func (m tunnelModel) livePanel() string {
 	st := m.live.status
 	if st.Running {
 		b.WriteString(fmt.Sprintf("  %s %s   %s\n", sUp.Render("● running"), sChecked.Render(st.Protocol), sTableRow.Render(st.Endpoint)))
+		if st.Details != "" {
+			b.WriteString(sTableDim.Render("  "+st.Details) + "\n")
+		}
 	} else {
 		b.WriteString(sDown.Render("  ○ no active tunnel") + "\n")
 	}

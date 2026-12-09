@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/secure"
 )
 
 // FileState implements Manager using an atomic key=value text file.
@@ -23,7 +25,7 @@ type FileState struct {
 // NewFileState creates a FileState rooted at stateDir.
 // The state file is named "state.env" inside stateDir.
 func NewFileState(stateDir string) (*FileState, error) {
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+	if err := secure.MkdirPrivate(stateDir); err != nil {
 		return nil, fmt.Errorf("creating state dir %s: %w", stateDir, err)
 	}
 	return &FileState{
@@ -77,8 +79,8 @@ func (f *FileState) All() (map[string]string, error) {
 	return f.readAll()
 }
 
-// StateDir returns the directory where state files are stored.
-func (f *FileState) StateDir() string { return f.stateDir }
+// Dir returns the directory where state files are stored.
+func (f *FileState) Dir() string { return f.stateDir }
 
 // readAll parses the state file. Returns empty map if file does not exist.
 func (f *FileState) readAll() (map[string]string, error) {

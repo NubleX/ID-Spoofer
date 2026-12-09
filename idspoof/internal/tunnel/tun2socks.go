@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/NubleX/ID-Spoofer/idspoof/internal/config"
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/vpn"
 	"github.com/xjasonlyu/tun2socks/v2/engine"
 	"gopkg.in/yaml.v3"
 )
@@ -45,21 +45,25 @@ func (t *tun2socksTunnel) Name() string { return "tun2socks" }
 func (t *tun2socksTunnel) Available() bool { return true }
 
 func tun2socksPidfile() string {
-	return filepath.Join(config.DefaultStateDir, "tun2socks.pid")
+	return filepath.Join(StateDir, "tun2socks.pid")
 }
 
 func tun2socksLogfile() string {
-	return filepath.Join(config.DefaultStateDir, "tun2socks.log")
+	return filepath.Join(StateDir, "tun2socks.log")
 }
 
 // LogTail returns up to n trailing lines of the named tunnel's log file, or
 // nil if that tunnel writes none or the file cannot be read. Only the last
 // 64 KiB are read so a long-lived log stays cheap.
 func LogTail(proto string, n int) []string {
-	if proto != "tun2socks" || n <= 0 {
+	if n <= 0 {
 		return nil
 	}
-	f, err := os.Open(tun2socksLogfile())
+	path := vpn.LogPath(StateDir)
+	if proto == "tun2socks" {
+		path = tun2socksLogfile()
+	}
+	f, err := os.Open(path)
 	if err != nil {
 		return nil
 	}

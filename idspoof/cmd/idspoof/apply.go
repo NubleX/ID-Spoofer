@@ -45,14 +45,13 @@ func init() {
 	f.BoolVar(&applyOpts.sysinfo, "sysinfo", false, "Generate fake system hardware profile")
 	f.BoolVar(&applyOpts.dryRun, "dry-run", false, "Show what would change without applying")
 	f.StringVar(&applyOpts.persona, "persona", "windows", "Network persona to project (windows, macos, ios, linux, android)")
-	f.StringVar(&applyOpts.tunnel, "tunnel", "", "Traffic encapsulation protocol (tor, wireguard, i2p, shadowsocks, quic, lwo, tor-over-vpn, vpn-over-tor, tun2socks)")
+	f.StringVar(&applyOpts.tunnel, "tunnel", "", "Traffic encapsulation protocol (wireguard, tor, i2p, ssh, shadowsocks, quic, tor-over-vpn, tun2socks)")
 	f.StringVar(&applyOpts.tunnelMode, "tunnel-mode", "transparent", "Tunnel routing mode (transparent, socks)")
 	f.StringVar(&applyOpts.tunnelConfig, "tunnel-config", "", "Path to tunnel config file (WireGuard conf, Shadowsocks json, etc.)")
 }
 
 func runApply(cmd *cobra.Command, args []string) error {
 	opts := buildApplyOpts()
-
 	if !cfg.Quiet {
 		ui.PrintBanner(config.Version)
 		desc := describeOpts(opts)
@@ -85,23 +84,29 @@ func parsePersonaType(s string) netident.PersonaType {
 func buildApplyOpts() spoofer.Options {
 	pt := parsePersonaType(applyOpts.persona)
 
-	// If no individual operation flag is set, default to all three.
-	anySet := applyOpts.mac || applyOpts.netident || applyOpts.sysinfo
-	mac := applyOpts.mac || !anySet
-	netident := applyOpts.netident || !anySet
-	sysinfo := applyOpts.sysinfo || !anySet
+	mac, netident, sysinfo := selectOps(applyOpts.mac, applyOpts.netident, applyOpts.sysinfo)
 
 	return spoofer.Options{
-		MAC:        mac,
-		NetIdent:   netident,
-		SysInfo:    sysinfo,
+		MAC:         mac,
+		NetIdent:    netident,
+		SysInfo:     sysinfo,
 		PersonaType: pt,
-		DryRun:     applyOpts.dryRun,
-		Quiet:      cfg.Quiet,
-		Tunnel:     applyOpts.tunnel,
-		TunnelMode: applyOpts.tunnelMode,
-		TunnelCfg:  applyOpts.tunnelConfig,
+		DryRun:      applyOpts.dryRun,
+		Quiet:       cfg.Quiet,
+		Tunnel:      applyOpts.tunnel,
+		TunnelMode:  applyOpts.tunnelMode,
+		TunnelCfg:   applyOpts.tunnelConfig,
 	}
+}
+
+// selectOps implements the shared operation-flag convention of apply
+// and serve: with no operation flags, all three operations run;
+// passing any restricts the set to those selected.
+func selectOps(mac, netident, sysinfo bool) (bool, bool, bool) {
+	if !mac && !netident && !sysinfo {
+		return true, true, true
+	}
+	return mac, netident, sysinfo
 }
 
 func describeOpts(opts spoofer.Options) string {
@@ -115,7 +120,8 @@ func describeOpts(opts spoofer.Options) string {
 		parts = append(parts, "MAC")
 	}
 	if opts.NetIdent {
-		parts = append(parts, persona+" persona")
+		part := persona + " persona"
+		parts = append(parts, part)
 	}
 	if opts.SysInfo {
 		parts = append(parts, "sysinfo")

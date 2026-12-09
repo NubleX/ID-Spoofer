@@ -316,14 +316,14 @@ func (m trafficModel) renderBandwidth(width int) string {
 		// Interface header line: name + packet totals.
 		pktInfo := ""
 		if it.RxPackets > 0 || it.TxPackets > 0 {
-			pktInfo = sTableDim.Render(fmt.Sprintf(
+			pktInfo = sTableDim.Render(columns(
 				"pkts  ↓%-8s  ↑%-8s",
 				humanCount(it.RxPackets),
 				humanCount(it.TxPackets),
 			))
 		}
 		b.WriteString(fmt.Sprintf("  %s  %s\n",
-			sTableHeader.Render(fmt.Sprintf("%-14s", it.Name)),
+			sTableHeader.Render(columns("%-14s", it.Name)),
 			pktInfo,
 		))
 
@@ -431,7 +431,7 @@ func (m trafficModel) renderConnState(width int) string {
 		}
 		bar := style.Render(strings.Repeat("█", filled)) +
 			sTableDim.Render(strings.Repeat("░", usableBar-filled))
-		b.WriteString(fmt.Sprintf("  %-12s  %s  %s\n",
+		b.WriteString(columns("  %-12s  %s  %s\n",
 			style.Render(state),
 			bar,
 			style.Render(strconv.Itoa(n)),
@@ -486,7 +486,7 @@ func (m trafficModel) renderTopPorts(width int) string {
 		}
 		bar := portStyle.Render(strings.Repeat("█", filled)) +
 			sTableDim.Render(strings.Repeat("░", usableBar-filled))
-		b.WriteString(fmt.Sprintf("  %-18s  %s  %s\n",
+		b.WriteString(columns("  %-18s  %s  %s\n",
 			sTableRow.Render(label),
 			bar,
 			sTableDim.Render(strconv.Itoa(e.count)),
@@ -525,7 +525,7 @@ func (m trafficModel) renderConnTable(width int) string {
 		return b.String()
 	}
 
-	hdr := fmt.Sprintf("  %-3s  %-22s  %-24s  %-10s  %s",
+	hdr := columns("  %-3s  %-22s  %-24s  %-10s  %s",
 		sTableHeader.Render("ST"),
 		sTableHeader.Render("LOCAL"),
 		sTableHeader.Render("REMOTE"),
@@ -557,7 +557,7 @@ func (m trafficModel) renderConnTable(width int) string {
 		}
 
 		svc := portService(remotePort(c.Remote))
-		b.WriteString(fmt.Sprintf("  %s  %-22s  %-24s  %-10s  %s\n",
+		b.WriteString(columns("  %s  %-22s  %-24s  %-10s  %s\n",
 			stateStyle.Render(icon),
 			sTableRow.Render(truncate(c.Local, 22)),
 			sTableRow.Render(truncate(c.Remote, 24)),
@@ -621,17 +621,17 @@ func barChart(value, maxVal float64, width int, style lipgloss.Style) string {
 // rateLabel formats a bytes/sec rate with right-aligned fixed width and colour.
 func rateLabel(bytesPerSec float64) string {
 	if bytesPerSec < 1 {
-		return sTableDim.Render(fmt.Sprintf("%9s", "0 B/s"))
+		return sTableDim.Render(columns("%9s", "0 B/s"))
 	}
 	switch {
 	case bytesPerSec >= 1<<20:
-		return sOK.Render(fmt.Sprintf("%9s",
+		return sOK.Render(columns("%9s",
 			fmt.Sprintf("%.1f MB/s", bytesPerSec/float64(1<<20))))
 	case bytesPerSec >= 1<<10:
-		return lipgloss.NewStyle().Foreground(colorCyan).Render(fmt.Sprintf("%9s",
+		return lipgloss.NewStyle().Foreground(colorCyan).Render(columns("%9s",
 			fmt.Sprintf("%.1f KB/s", bytesPerSec/float64(1<<10))))
 	default:
-		return sTableRow.Render(fmt.Sprintf("%9s",
+		return sTableRow.Render(columns("%9s",
 			fmt.Sprintf("%.0f B/s", bytesPerSec)))
 	}
 }

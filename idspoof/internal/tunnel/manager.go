@@ -31,6 +31,9 @@ func (m *Manager) Start(name string, mode Mode, cfg map[string]string) error {
 
 	t := Get(name)
 	if t == nil {
+		if why := Retired[name]; why != "" {
+			return fmt.Errorf("%s", why)
+		}
 		return fmt.Errorf("unknown tunnel protocol: %s", name)
 	}
 

@@ -1,10 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/netident"
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/takeover"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -15,25 +19,29 @@ var statusCmd = &cobra.Command{
 	RunE:  runStatus,
 }
 
+var statusJSON bool
+
+func init() { statusCmd.Flags().BoolVar(&statusJSON, "json", false, "Print the status as JSON") }
+
 func runStatus(cmd *cobra.Command, args []string) error {
+	rep := buildReport()
+	if statusJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(rep)
+	}
 	fmt.Println(ui.Bold("===== ID-Spoofer Status ====="))
+	fmt.Printf("System hostname: %s  [set by %s]\n", rep.Hostname.Current, rep.Hostname.SetBy)
 
-	// System hostname (read-only, we never change this).
-	fmt.Printf("System hostname: %s %s\n", runCmd("hostname"), ui.Green("[not modified]"))
-
-	// MACs.
 	fmt.Println(ui.Bold("\nNetwork interfaces:"))
-	ifaces := currentMACMap()
-	origMACs, _ := stateM.Get("ORIG_MACS")
-	origMap := parseMACState(origMACs)
+	for _, i := range rep.Interfaces {
+		fmt.Printf("  %-12s  current: %-18s  hardware: %-18s  set by %s\n", i.Name, i.MAC, i.Hardware, i.SetBy)
+	}
 
-	for name, mac := range ifaces {
-		orig := origMap[name]
-		changed := ""
-		if orig != "" && !strings.EqualFold(orig, mac) {
-			changed = ui.Yellow("  [spoofed]")
-		}
-		fmt.Printf("  %-12s  current: %-20s  original: %s%s\n", name, mac, orig, changed)
+	if act := takeover.Active(rep.Competing); len(act) > 0 {
+		fmt.Println(ui.Bold("\nAlso controls this machine's identity:"))
+		printFindings(act)
+		fmt.Println("  switch them off with: sudo idspoof takeover")
 	}
 
 	// TCP/IP fingerprint.
@@ -47,19 +55,25 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	origTTL, _ := stateM.Get("ORIG_TTL")
 	origTS, _ := stateM.Get("ORIG_TCP_TIMESTAMPS")
 
-	printFPRow("TTL", ttl, origTTL, "128=Windows, 64=Linux")
-	printFPRow("tcp_timestamps", ts, origTS, "0=Windows, 1=Linux")
+	// The MacOS legend entry comes from the persona definition, so it
+	// stays in sync with what apply actually writes.
+	fpMac := netident.PersonaForType(netident.PersonaMacOS)
+	printFPRow("TTL", ttl, origTTL, fmt.Sprintf("128=Windows, 64=Linux, %d=MacOS", fpMac.TTL))
+	printFPRow("tcp_timestamps", ts, origTS, fmt.Sprintf("0=Windows, 1=Linux, %d=MacOS", fpMac.TCPTimestamps))
 	printFPRow("tcp_window_scaling", ws, "", "")
 	printFPRow("tcp_sack", sack, "", "")
 	printFPRow("tcp_ecn", ecn, "", "")
 
-	// iptables rules.
+	// iptables rules (current chain, with legacy fallback).
 	fmt.Println(ui.Bold("\niptables mangle rules:"))
-	iptOut := runCmd("iptables", "-t", "mangle", "-S", "IDSPOOF_WINEMU")
-	if strings.Contains(iptOut, "IDSPOOF_WINEMU") {
-		fmt.Println(ui.Green("  IDSPOOF_WINEMU chain active"))
+	iptOut := runCmd("iptables", "-t", "mangle", "-S", "IDSPOOF_NETEMU")
+	if !strings.Contains(iptOut, "IDSPOOF_NETEMU") {
+		iptOut = runCmd("iptables", "-t", "mangle", "-S", "IDSPOOF_WINEMU") // legacy v2.0.0 chain
+	}
+	if strings.Contains(iptOut, "IDSPOOF") {
+		fmt.Println(ui.Green("  ID-Spoofer mangle chain active"))
 		for _, line := range strings.Split(iptOut, "\n") {
-			if line != "" {
+			if line != "" && line != "N/A" {
 				fmt.Printf("    %s\n", line)
 			}
 		}
@@ -67,11 +81,22 @@ func runStatus(cmd *cobra.Command, args []string) error {
 		fmt.Println("  No ID-Spoofer iptables rules active")
 	}
 
-	// NFQUEUE status.
+	// NFQUEUE status — real liveness: pid file + process check. Rule
+	// presence alone is NOT enough: with no live dequeuer the kernel
+	// drops queued SYNs and new TCP connections time out.
 	fmt.Println(ui.Bold("\nNFQUEUE packet rewriter:"))
-	if strings.Contains(iptOut, "NFQUEUE") {
-		fmt.Println(ui.Green("  Active — rewriting IP ID + TCP options on SYN packets"))
-	} else {
+	pid, persona, alive := netident.RewriterStatus(stateM.Dir())
+	ruleActive := strings.Contains(iptOut, "NFQUEUE")
+	switch {
+	case alive:
+		fmt.Printf("  %s\n", ui.Green(fmt.Sprintf(
+			"Active — PID %d (persona: %s), rewriting IP ID + TCP options on SYN packets",
+			pid, persona)))
+	case ruleActive:
+		fmt.Println(ui.Yellow("  STALE — iptables rule present but no live rewriter process"))
+		fmt.Println("  New TCP connections will time out. Fix: systemctl restart the idspoof service, or: idspoof apply --netident (restart rewriter)")
+		fmt.Println("  or: idspoof restore --netident  (drop the persona)")
+	default:
 		fmt.Println("  Not active")
 	}
 

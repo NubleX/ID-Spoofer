@@ -21,7 +21,8 @@ type Platform interface {
 // DetectPlatform returns the Platform implementation for the current OS.
 func DetectPlatform() (Platform, error) {
 	switch runtime.GOOS {
-	case "linux":
+	case "linux", "android":
+		// On Android only exits and proxy mode are offered; see the root command.
 		return newLinuxPlatform(), nil
 	case "darwin":
 		return newDarwinPlatform()
