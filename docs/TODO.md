@@ -31,5 +31,5 @@ Dropped: the check for duplicate MAC addresses. A clash is too unlikely to justi
 - URnetwork. `urnet-client` v4.0.6 was tried and left out: its SOCKS mode and its modes without a TUN device send traffic directly instead of through the network. Its Go library could be linked instead.
 - AmneziaWG, to hide WireGuard from network filters.
 - The mesh of #31: libp2p, Sentinel, Nym, Mysterium.
-- A phone exit behind InviZible Pro: whether its VPN covers Termux is not tested. The exit does not start by itself after the phone restarts.
+- A phone exit does not start by itself after the phone restarts, and WireGuard to it gets no answer while a VPN app runs there (SSH does).
 - Wi-Fi MAC changes on macOS and Windows: no test machine with Wi-Fi.

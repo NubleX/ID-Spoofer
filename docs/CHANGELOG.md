@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Full mode** - all traffic through one device. DNS is encrypted and goes through the tunnel, IPv6 is blocked when the tunnel has none, `/etc/resolv.conf` is never edited, and a helper puts routes and DNS back if the program crashes
 - **Proxy mode** - a local SOCKS5 port that needs no root
 - **Tor and I2P next to a connection** (`--with tor,i2p`) - `.onion` and `.i2p` names go there, everything else to the chosen exit
-- **Own exits** (`idspoof exit`) - `exit deploy user@host` turns another machine into a WireGuard exit over SSH, without root there. There is a build for Android, tested in Termux on Android 15
+- **Own exits** (`idspoof exit`) - `exit deploy user@host` turns another machine into a WireGuard exit over SSH, without root there. There is a build for Android, tested in Termux on Android 15, also behind InviZible Pro
+- **Exits by name** - `exit list`, `start`, `move`, `remove` and `adopt`, all in the TUI behind `e` on the Tunnel tab
 - **Persona through the VPN** - TCP packets inside WireGuard carry the persona on all three systems. `exit deploy --kernel` passes them on unchanged
 - **Kill switch** (`--kill-switch`) - off by default, goes away after 30 seconds unless confirmed
 - **New identity at every boot** - host name, MAC, DHCP name and persona that belong together, set before the network starts. On by default on Linux, `idspoof boot on` on macOS and Windows

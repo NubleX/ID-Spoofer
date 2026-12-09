@@ -35,6 +35,7 @@ const (
 	ovPreset
 	ovGen
 	ovBoot
+	ovExits
 )
 
 // flowModel is the modal layer drawn over the tabs: previews, progress,
@@ -75,6 +76,12 @@ type flowModel struct {
 
 	// generator overlay contents.
 	genLines []string
+
+	// exits overlay: the installed exits, and profiles made without sudo.
+	exits    []knownExit
+	adoptN   int
+	armed    string // exit to remove when r is pressed again
+	exitNote string
 
 	// boot overlay: what is saved, what is selected, why it cannot be saved.
 	bootNow     boot.Config
@@ -331,6 +338,8 @@ func (m mainModel) updateOverlay(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.flow.spin.Tick, runRestoreCmd("Restore", opts))
 	case ovBoot:
 		return m.updateBoot(k)
+	case ovExits:
+		return m.updateExits(k)
 	case ovGen:
 		switch k {
 		case "enter", "r", "R":
@@ -602,6 +611,9 @@ func (m mainModel) submitForm() (tea.Model, tea.Cmd) {
 	if m.flow.kind == ovForm && m.flow.preset.ID == deployPreset {
 		return m.submitDeploy()
 	}
+	if m.flow.kind == ovForm && m.flow.preset.ID == movePreset {
+		return m.submitMove()
+	}
 	name := strings.TrimSpace(m.flow.inputs[0].Value())
 	if name == "" && m.flow.kind == ovForm {
 		name = m.flow.preset.ID
@@ -825,6 +837,8 @@ func (m mainModel) viewOverlay(width int) string {
 		}
 		b.WriteString("\n" + sCursor.Render("[Esc]") + sHelpBar.Render(" cancel"))
 		return boxStyle(colorCyan, w).Render(b.String())
+	case ovExits:
+		return m.viewExits(w)
 	case ovBoot:
 		nowText := f.bootNow.Summary()
 		if f.bootDefault {

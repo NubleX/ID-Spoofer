@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,7 +35,10 @@ and changes nothing on the machine it runs on.
 
 From your laptop, over SSH:
   idspoof exit deploy user@server       install an exit and save a profile for it
-  idspoof exit remove user@server       uninstall it again
+  idspoof exit list                     the exits you installed, and whether they run
+  idspoof exit start server             run one again, for example after it restarted
+  idspoof exit move phone 192.168.1.50  its address changed
+  idspoof exit remove server            uninstall it again
 
 On the exit itself:
   idspoof exit init --endpoint my.server.example:51820
@@ -101,7 +103,7 @@ func init() {
 	for _, c := range []*cobra.Command{ini, dep} {
 		c.Flags().BoolVar(&exitOpts.kernel, "kernel", false, "Forward packets unchanged, so a persona reaches the destination (Linux exit with root)")
 	}
-	rem := &cobra.Command{Use: "remove <[user@]host>", Short: "Uninstall an exit installed with deploy", Args: cobra.ExactArgs(1), SilenceUsage: true, RunE: runRemove}
+	rem := &cobra.Command{Use: "remove <name or [user@]host>", Short: "Uninstall an exit installed with deploy", Args: cobra.ExactArgs(1), SilenceUsage: true, RunE: runRemove}
 	for _, c := range []*cobra.Command{dep, rem} {
 		c.Flags().IntVarP(&exitOpts.sshPort, "ssh-port", "p", 0, "SSH port (default: from your SSH config)")
 	}
@@ -246,12 +248,11 @@ func runDeploy(_ *cobra.Command, a []string) error {
 
 	bin := exitOpts.binary
 	if bin == "" {
-		if t.OS != runtime.GOOS || t.Arch != runtime.GOARCH {
-			return fmt.Errorf("the other machine needs the %s/%s build of idspoof; download it and pass it with --binary", t.OS, t.Arch)
-		}
-		if bin, err = os.Executable(); err != nil {
+		if bin, err = findBuild(t.OS, t.Arch, say); err != nil {
 			return err
 		}
+	} else {
+		keepBuild(bin, t.OS, t.Arch)
 	}
 	ep := exitOpts.endpoint
 	if ep == "" {
@@ -269,6 +270,9 @@ func runDeploy(_ *cobra.Command, a []string) error {
 		return err
 	}
 	if _, err := store.Save(profile.Profile{Name: name, Tunnel: "wireguard"}, d.Config); err != nil {
+		return err
+	}
+	if err := rememberExit(knownExit{Name: name, Target: a[0], SSHPort: exitOpts.sshPort}); err != nil {
 		return err
 	}
 	logger.Info("exit deployed", "host", host, "profile", name)
@@ -295,7 +299,11 @@ func runDeploy(_ *cobra.Command, a []string) error {
 	fmt.Println()
 	if dialErr != nil {
 		fmt.Printf("%s The exit runs, but UDP port %s does not answer from here.\n", ui.Yellow("!"), ep[strings.LastIndexByte(ep, ':')+1:])
-		fmt.Println("  Open that UDP port in the server's firewall and in the provider's control panel.")
+		if t.Termux {
+			fmt.Println("  A VPN app on the phone, such as InviZible, takes the answers. The SSH profile works with it.")
+		} else {
+			fmt.Println("  Open that UDP port in the server's firewall and in the provider's control panel.")
+		}
 	} else {
 		fmt.Printf("%s The exit answers.\n", ui.Green("ok"))
 	}
@@ -305,7 +313,8 @@ func runDeploy(_ *cobra.Command, a []string) error {
 	}
 	fmt.Println()
 	if !d.Persistent {
-		fmt.Println("It does not start again by itself after a reboot of that machine; run deploy again then.")
+		fmt.Println("It does not start again by itself after a restart of that machine.")
+		fmt.Printf("Then run:  idspoof exit start %s\n", name)
 	}
 	return nil
 }
@@ -411,12 +420,11 @@ cat >>$f.idspoof; cat $f.idspoof >$f; rm -f $f.idspoof`, name)
 }
 
 func runRemove(_ *cobra.Command, a []string) error {
-	_, host, err := splitTarget(a[0])
+	name, r, err := resolveExit(a[0])
 	if err != nil {
 		return err
 	}
-	name := deployName(host)
-	r := sshRemote{a[0], exitOpts.sshPort}
+	host := r.host
 	t, err := exitnode.Probe(r)
 	if err != nil {
 		return err
@@ -436,6 +444,9 @@ func runRemove(_ *cobra.Command, a []string) error {
 	key := filepath.Join(cfg.StateDir, "keys", name+"-ssh")
 	for _, f := range []string{key, key + ".pub", key + ".hosts"} {
 		os.Remove(f)
+	}
+	if err := forgetExit(name); err != nil {
+		return err
 	}
 	logger.Info("exit removed", "host", host)
 	fmt.Printf("Removed the exit on %s and its profiles.\n", host)

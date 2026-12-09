@@ -444,7 +444,7 @@ func (m tunnelModel) profilePanel() string {
 		b.WriteString(fmt.Sprintf("  kill switch: %s   next to it: %s\n", sChecked.Render(kill), sChecked.Render(side)))
 	}
 	b.WriteString(sTableDim.Render("  [n]ew  [p]aste  [g]enerate keys  [d]elete  [t]est  [m]ode  [s] kill switch  [w] .onion/.i2p") + "\n")
-	b.WriteString(sTableDim.Render("  [u]p  [f] up with failover over all profiles  [x] stop  [e] make another machine your exit") + "\n")
+	b.WriteString(sTableDim.Render("  [u]p  [f] up with failover over all profiles  [x] stop  [e]xits: your own machines") + "\n")
 	return b.String()
 }
 

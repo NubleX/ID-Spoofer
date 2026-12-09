@@ -229,6 +229,25 @@ func Deploy(r Remote, t Target, o Options, say func(string)) (*Deployed, error) 
 		d.Persistent = true
 		return d, nil
 	}
+	if err := Start(r, t); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// Start runs an installed exit, or runs it again. A machine without systemd
+// does not do that by itself after a restart.
+func Start(r Remote, t Target) error {
+	if t.Root && t.Systemd {
+		if out, err := t.run(r, "systemctl restart idspoof-exit && sleep 1 && systemctl is-active idspoof-exit", nil); err != nil {
+			return fmt.Errorf("starting the service: %w %s", err, out)
+		}
+		return nil
+	}
+	if st, err := State(r, t); err != nil || st == StateMissing {
+		return errors.Join(err, errors.New("no exit is installed there"))
+	}
+	idspoof := fmt.Sprintf("%s --state-dir %s exit ", t.Bin, t.Dir)
 	script := stopScript(t) + fmt.Sprintf(`command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock
 nohup %srun >%s/exit.log 2>&1 </dev/null &
 echo $! >%s/exit.pid
@@ -236,9 +255,33 @@ sleep 1
 kill -0 $(cat %s/exit.pid) || { cat %s/exit.log; exit 1; }
 `, idspoof, t.Dir, t.Dir, t.Dir, t.Dir)
 	if out, err := t.run(r, script, nil); err != nil {
-		return nil, fmt.Errorf("starting the exit: %w %s", err, out)
+		return fmt.Errorf("starting the exit: %w %s", err, out)
 	}
-	return d, nil
+	return nil
+}
+
+// What State reports.
+const (
+	StateRunning = "running"
+	StateStopped = "stopped"
+	StateMissing = "not installed"
+)
+
+// State asks whether the exit is there and running.
+func State(r Remote, t Target) (string, error) {
+	out, err := t.run(r, fmt.Sprintf(`if [ ! -x %s ]; then echo missing
+elif systemctl is-active --quiet idspoof-exit 2>/dev/null; then echo running
+else p=$(cat %s/exit.pid 2>/dev/null); if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo running; else echo stopped; fi; fi`, t.Bin, t.Dir), nil)
+	if err != nil {
+		return "", err
+	}
+	switch strings.TrimSpace(out) {
+	case "running":
+		return StateRunning, nil
+	case "stopped":
+		return StateStopped, nil
+	}
+	return StateMissing, nil
 }
 
 // stopScript ends a background exit started earlier. The command line is

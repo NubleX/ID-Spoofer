@@ -194,7 +194,7 @@ func (m mainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.lastMsg, m.lastOK = msg.text, msg.ok
 		return m, nil
 	case openDeployMsg:
-		return m.openDeploy(), nil
+		return m.openExits(), nil
 	case autoTunnelMsg:
 		return m, inTerminal("connection", m.tunnel.autoArgs()...)
 	case takeoverMsg:
@@ -208,6 +208,9 @@ func (m mainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastMsg = msg.what + " failed"
 		}
 		m.tunnel.reload()
+		if msg.exits {
+			m = m.openExits()
+		}
 		m.dashboard.scanning = true
 		return m, tea.Batch(scanCompetitors, fetchLiveCmd(), m.dashboard.spinner.Tick, probeNetwork)
 	case competitorsMsg:

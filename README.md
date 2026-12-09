@@ -130,7 +130,18 @@ idspoof exit deploy -p 8022 phone \
 idspoof exit remove me@server
 ```
 
-`deploy` copies the program over SSH, starts it and saves a WireGuard profile plus an SSH fallback. It needs no root on the other machine; open its UDP port (51820) in the firewall. A phone on the same Wi-Fi has the same public address as your laptop, so it only helps on another network. Tested with Termux on Android 15; run `deploy` again after the phone restarts.
+`deploy` copies the program over SSH, starts it and saves a WireGuard profile plus an SSH fallback. It needs no root on the other machine; open its UDP port (51820) in the firewall. A phone on the same Wi-Fi has the same public address as your laptop, so it only helps on another network. Tested with Termux on Android 15.
+
+With InviZible Pro running Tor in VPN mode on the phone, your laptop's traffic leaves through Tor. WireGuard to the phone gets no answer then; the SSH profile does, and `vpn up phone phone-ssh` finds that out by itself.
+
+```bash
+idspoof exit list                    # your exits, and whether they run
+idspoof exit start phone             # after the phone restarted
+idspoof exit move phone 192.168.1.50 # its address changed
+sudo idspoof exit adopt              # bring over what you set up without sudo
+```
+
+In the interface all of this is behind `e` on the Tunnel tab. A build for another kind of machine is downloaded from the release of the same version and checked against its checksum, or given once with `--binary`.
 
 ### Kill switch
 
@@ -302,7 +313,7 @@ idspoof version
 | `L` | Reopen the last result |
 | Tunnel tab: `n` `p` `g` `t` `m` `d` | New profile from a preset, paste a config, generate keys, test, toggle mode, delete |
 | Tunnel tab: `u` `f` `x` | Connect, connect with failover over all profiles, stop |
-| Tunnel tab: `s` `w` `e` | Kill switch, Tor and I2P next to the connection, turn another machine into your exit |
+| Tunnel tab: `s` `w` `e` | Kill switch, Tor and I2P next to the connection, your exits: new, which ones run, start again, new address, remove |
 | Status tab: `t` `z` | Take over from competing components, undo it |
 | Forms: `Ctrl+G` `Ctrl+R` `Ctrl+T` `Ctrl+S` | Generate field, generate all, show secrets, save |
 
