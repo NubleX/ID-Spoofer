@@ -19,29 +19,31 @@ probe() {
 	tcpdump -elni "$card" 'arp or port 53' >"$STATE/wire" 2>/dev/null & local t=$!
 	sleep 1
 	local ok=0 names=0
-	for i in 1 2 3 4 5; do
+	for i in 1 2 3 4; do
 		arp -n -d "$gw" ifscope "$card" >/dev/null 2>&1; arp -n -d "$gw" >/dev/null 2>&1
 		python3 "$STATE/bound.py" "$card" 2>/dev/null && ok=$((ok + 1))
-		[[ "$(curl -s --max-time 15 "https://check.torproject.org/api/ip?$i")" == *true* ]] && names=$((names + 1))
+		[[ "$(curl -s --max-time 12 "https://check.torproject.org/api/ip?$i")" == *true* ]] && names=$((names + 1))
 	done
 	dscacheutil -q host -a name "n$RANDOM.example.com" >/dev/null
 	sleep 1; kill $t
-	echo "== $1: around the tunnel $ok of 5, through it by name $names of 5, ARP $(grep -c Request "$STATE/wire") asked $(grep -c 'Reply' "$STATE/wire") answered, DNS beside the tunnel $(grep -c '\.53[: ]' "$STATE/wire")"
+	echo "== $1: around the tunnel $ok of 4, through it by name $names of 4, ARP $(grep -c Request "$STATE/wire") asked $(grep -c 'Reply' "$STATE/wire") answered, DNS beside the tunnel $(grep -c '\.53[: ]' "$STATE/wire")"
 	scutil --dns | sed -n 3,9p
 }
 probe "no VPN"
 vpn up tor --mode full || exit 1
-probe "as now"
 printf 'remove %s/IPv4\nremove %s/DNS\nquit\n' $KEY $KEY | scutil; sleep 1
 printf 'd.init\nd.add ServerAddresses * 198.18.0.2\nd.add SupplementalMatchDomains * ""\nd.add SupplementalMatchOrders * # 1\nset %s/DNS\nquit\n' $KEY | scutil
-probe "A: DNS for every name, no addresses"
-printf 'd.init\nd.add Addresses * 198.18.0.1\nd.add SubnetMasks * 255.255.255.255\nd.add InterfaceName utun4\nset %s/IPv4\nquit\n' $KEY | scutil
-probe "B: A with addresses, not primary"
-printf 'remove %s/IPv4\nremove %s/DNS\nquit\n' $KEY $KEY | scutil
-id="$(printf 'show State:/Network/Global/IPv4\nquit\n' | scutil | awk '/PrimaryService/{print $3}')"
-printf 'show State:/Network/Service/%s/DNS\nshow Setup:/Network/Service/%s/DNS\nquit\n' "$id" "$id" | scutil
-printf 'get State:/Network/Service/%s/DNS\nset State:/Network/Service/idspoof/saved\nd.init\nd.add ServerAddresses * 198.18.0.2\nset State:/Network/Service/%s/DNS\nquit\n' "$id" "$id" | scutil
-probe "C: the DNS of the real service replaced"
-printf 'get State:/Network/Service/idspoof/saved\nset State:/Network/Service/%s/DNS\nremove State:/Network/Service/idspoof/saved\nquit\n' "$id" | scutil
+sleep 2
+table() { netstat -rn -f inet | grep -E '^(default|0/1|128.0/1|1.1.1.1)'; }
+table
+route -n add -ifscope "$card" -inet default "$gw"; table
+probe "D: a scoped default route"
+route -n delete -ifscope "$card" -inet default "$gw"; table
+for h in 0.0.0.0/1 128.0.0.0/1; do route -n add -ifscope "$card" -inet $h "$gw"; done; table
+probe "E: scoped halves"
+for h in 0.0.0.0/1 128.0.0.0/1; do route -n delete -ifscope "$card" -inet $h "$gw"; done; table
+route -n add -inet -host 1.1.1.1 "$gw"; table
+probe "F: a route for the one server"
+route -n delete -inet -host 1.1.1.1 "$gw"
 vpn down
 probe "no VPN again"
