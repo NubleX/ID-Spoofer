@@ -179,3 +179,29 @@ func TestColumnsIgnoreColours(t *testing.T) {
 		t.Errorf("%q", plain)
 	}
 }
+
+// Seen on a real machine: Shift was stuck, and nothing in the TUI moved.
+func TestMovementWorksWithShift(t *testing.T) {
+	m := testTUI(t)
+	m.width, m.height = 100, 24
+	m.activeTab, m.status.scanned = tabStatus, true
+	m.status.page = strings.Repeat("row\n", 60)
+	for _, step := range []struct {
+		key  tea.KeyMsg
+		want int
+	}{
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("J")}, 1},
+		{tea.KeyMsg{Type: tea.KeyShiftDown}, 2},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("K")}, 1},
+		{tea.KeyMsg{Type: tea.KeyShiftUp}, 0},
+	} {
+		next, _ := m.Update(step.key)
+		if m = next.(mainModel); m.scroll != step.want {
+			t.Fatalf("%s: line %d, want %d", step.key, m.scroll, step.want)
+		}
+	}
+	m = m.openDeploy()
+	if m, _ = press(t, m, "J", "K"); !strings.Contains(m.viewOverlay(100), "JK") {
+		t.Error("capitals cannot be typed into a form")
+	}
+}

@@ -64,6 +64,17 @@ func newMainModel() mainModel {
 	}
 }
 
+// unshifted lets the movement keys work while Shift is held or Caps Lock is on.
+func unshifted(k tea.KeyMsg) tea.KeyMsg {
+	switch k.String() {
+	case "J", "shift+down":
+		return tea.KeyMsg{Type: tea.KeyDown}
+	case "K", "shift+up":
+		return tea.KeyMsg{Type: tea.KeyUp}
+	}
+	return k
+}
+
 func (m mainModel) Init() tea.Cmd {
 	return tea.Batch(m.dashboard.Init(), m.traffic.Init())
 }
@@ -78,6 +89,9 @@ func (m mainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
+		if m.flow.kind != ovForm && m.flow.kind != ovPaste {
+			msg = unshifted(msg)
+		}
 		if msg.String() == "ctrl+c" {
 			m.quitting = true
 			return m, tea.Quit
