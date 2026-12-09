@@ -116,11 +116,15 @@ func newResolver(spec dnsSpec, dial DialFunc, udp func() bool, names *fakeNames)
 // an error message and not a machine without DNS.
 func (r *resolver) check(ctx context.Context) error {
 	if r.byLink != nil {
-		if _, err := r.byLink(ctx, "torproject.org"); !errors.Is(err, errors.ErrUnsupported) {
-			if err != nil {
-				return fmt.Errorf("the connection does not resolve names: %w", err)
+		// Tor's first answer can take a while after it starts; the DNS
+		// server is the fallback, as when resolving.
+		for range 3 {
+			if _, err := r.byLink(ctx, "torproject.org"); err == nil || errors.Is(err, errors.ErrUnsupported) || ctx.Err() != nil {
+				if err == nil {
+					return nil
+				}
+				break
 			}
-			return nil
 		}
 	}
 	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 1, RecursionDesired: true})
@@ -279,6 +283,14 @@ func (r *resolver) resolve(ctx context.Context, q []byte) []byte {
 // gives IPv4 only: the tunnel carries no IPv6, and asking for it would wait
 // for a DNS server for nothing.
 func (r *resolver) viaLink(ctx context.Context, h dnsmessage.Header, q *dnsmessage.Question) ([]byte, bool) {
+	// The root is asked only to see that DNS answers, as the system check
+	// does; Tor cannot ask it, so an empty answer says that it works.
+	if q.Name.String() == "." {
+		if _, err := r.byLink(ctx, "torproject.org"); err != nil {
+			return nil, false
+		}
+		return reply(h, q, dnsmessage.RCodeSuccess, netip.Addr{}), true
+	}
 	switch q.Type {
 	case dnsmessage.TypeA:
 	case dnsmessage.TypeAAAA, dnsmessage.TypeHTTPS, dnsmessage.TypeSVCB:
@@ -297,9 +309,8 @@ func (r *resolver) viaLink(ctx context.Context, h dnsmessage.Header, q *dnsmessa
 		return nil, false
 	case errors.Is(err, errNoSuchName):
 		return reply(h, q, dnsmessage.RCodeNameError, netip.Addr{}), true
-	case err != nil:
-		r.complain(err)
-		return reply(h, q, dnsmessage.RCodeServerFailure, netip.Addr{}), true
+	case err != nil: // Tor is still building circuits: the DNS server may answer
+		return nil, false
 	case !a.Is4():
 		return reply(h, q, dnsmessage.RCodeSuccess, netip.Addr{}), true
 	}

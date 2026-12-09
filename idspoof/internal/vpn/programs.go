@@ -194,6 +194,34 @@ func OpenTor(ctx context.Context, t TorConf, e Env) (Link, error) {
 		res.Close()
 		return nil, err
 	}
+	// After a crash the old Tor holds its folder until it notices that its
+	// owner is gone, which takes up to 15 seconds: wait for it.
+	var c *child
+	for wait := time.Now().Add(30 * time.Second); ; {
+		if c, err = startTor(ctx, bin, dir, rc, e); err == nil || !strings.Contains(err.Error(), "same data directory") || time.Now().After(wait) {
+			break
+		}
+		e.Logf("tor: the previous Tor is still running, waiting for it to stop")
+		select {
+		case <-ctx.Done():
+			res.Close()
+			return nil, ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+	if err != nil {
+		res.Close()
+		return nil, err
+	}
+	l, err := openChild(ctx, c, port, res, false)
+	if cl, ok := l.(*childLink); ok {
+		cl.resolves = true
+	}
+	return l, err
+}
+
+// startTor runs Tor until it is ready.
+func startTor(ctx context.Context, bin, dir, rc string, e Env) (*child, error) {
 	ready := make(chan struct{})
 	var once sync.Once
 	c, err := startChild(bin, dir, []string{"-f", rc, "--defaults-torrc", os.DevNull}, childOpts{Line: func(l string) {
@@ -208,18 +236,12 @@ func OpenTor(ctx context.Context, t TorConf, e Env) (Link, error) {
 		}
 	}})
 	if err != nil {
-		res.Close()
 		return nil, err
 	}
 	if err := c.waitReady(ctx, ready); err != nil {
-		res.Close()
 		return nil, err
 	}
-	l, err := openChild(ctx, c, port, res, false)
-	if cl, ok := l.(*childLink); ok {
-		cl.resolves = true
-	}
-	return l, err
+	return c, nil
 }
 
 // I2PConf are the settings of an I2P profile.

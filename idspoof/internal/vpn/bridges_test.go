@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -32,9 +33,10 @@ func TestBuiltinBridges(t *testing.T) {
 		t.Error("an unknown kind is accepted")
 	}
 	// Own lines win over the built-in ones.
-	c := TorConf{Bridge: "obfs4", Bridges: []string{"obfs4 192.0.2.1:443 AAAA cert=x iat-mode=0"}, Transport: "/opt/lyrebird"}
+	own := filepath.Join(t.TempDir(), "lyrebird")
+	c := TorConf{Bridge: "obfs4", Bridges: []string{"obfs4 192.0.2.1:443 AAAA cert=x iat-mode=0"}, Transport: own}
 	rc, err := c.torrc("/data", 9050)
-	if err != nil || strings.Count(rc, "\nBridge ") != 1 || !strings.Contains(rc, "exec /opt/lyrebird\n") {
+	if err != nil || strings.Count(rc, "\nBridge ") != 1 || !strings.Contains(rc, "exec "+own+"\n") {
 		t.Errorf("%v\n%s", err, rc)
 	}
 	if _, err := (TorConf{Bridge: "snowflake"}).torrc("/d", 1); err == nil {
@@ -72,7 +74,7 @@ func TestTorResolve(t *testing.T) {
 				name := make([]byte, b[4])
 				io.ReadFull(c, name)
 				io.ReadFull(c, b[:2])
-				if string(name) == "example.org" {
+				if string(name) == "example.org" || string(name) == "torproject.org" {
 					c.Write([]byte{5, 0, 0, 1, 93, 184, 215, 14, 0, 0})
 					return
 				}
@@ -95,7 +97,7 @@ func TestTorResolve(t *testing.T) {
 		typ  dnsmessage.Type
 		code dnsmessage.RCode
 		n    int
-	}{{"example.org.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, 1}, {"nothing.invalid.", dnsmessage.TypeA, dnsmessage.RCodeNameError, 0}, {"example.org.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, 0}} {
+	}{{"example.org.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, 1}, {"nothing.invalid.", dnsmessage.TypeA, dnsmessage.RCodeNameError, 0}, {"example.org.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, 0}, {".", dnsmessage.TypeNS, dnsmessage.RCodeSuccess, 0}} {
 		b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 7, RecursionDesired: true})
 		b.StartQuestions()
 		b.Question(dnsmessage.Question{Name: dnsmessage.MustNewName(c.name), Type: c.typ, Class: dnsmessage.ClassINET})

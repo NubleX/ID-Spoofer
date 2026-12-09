@@ -71,11 +71,17 @@ func (m mainModel) atLine(n int) mainModel {
 // logHead stays above the lines that scroll.
 func (m mainModel) logHead(w int) string {
 	var b strings.Builder
-	head := "  CONNECTION LOG  " + vpn.LogPath(tunnel.StateDir)
+	// A long path is cut, the state is not.
+	state := ""
 	if m.flow.follow {
-		head += "   following"
+		state = "   following"
 	}
-	b.WriteString(sTableHeader.Render(truncate(head, w-2)) + "\n")
+	head := "  CONNECTION LOG  "
+	path := vpn.LogPath(tunnel.StateDir)
+	if room := w - 2 - len(head) - len(state); room > 8 {
+		head += truncate(path, room)
+	}
+	b.WriteString(sTableHeader.Render(head+state) + "\n")
 	b.WriteString(sTableDim.Render("  [\u2191\u2193/jk] scroll  [g/G] top/end  [PgUp/PgDn]  [Esc] close") + "\n\n")
 	return b.String()
 }
