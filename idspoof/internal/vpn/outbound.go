@@ -131,7 +131,7 @@ func (o Outbound) Dial(ctx context.Context, network, address string) (net.Conn, 
 // bind returns the socket layer for the WireGuard engine.
 func (o Outbound) bind() conn.Bind {
 	if o.Control == nil || o.Mark != 0 {
-		return conn.NewDefaultBind()
+		return defaultBind()
 	}
 	return &plainBind{control: o.Control}
 }

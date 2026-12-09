@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"strings"
 
-	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 )
@@ -89,7 +88,7 @@ func RunExit(c ExitConf, out Outbound, logf Logf) (*Exit, error) {
 	if err != nil {
 		return nil, err
 	}
-	dev := device.NewDevice(p, conn.NewDefaultBind(), wgLogger(logf))
+	dev := device.NewDevice(p, defaultBind(), wgLogger(logf))
 	e := &Exit{dev: dev, flows: f, fwd: fwd, Port: c.Port}
 	var b strings.Builder
 	fmt.Fprintf(&b, "private_key=%s\nlisten_port=%d\nreplace_peers=true\n", hex.EncodeToString(c.PrivateKey[:]), c.Port)
