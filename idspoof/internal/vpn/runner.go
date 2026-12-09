@@ -375,6 +375,9 @@ func (r *Runner) Run(ctx context.Context, ready func(error)) error {
 				f := newFlows(r.Dial, r.env.Logf)
 				spec, _ := parseDNS(r.job.DNS)
 				dns = newResolver(spec, r.Dial, r.udp, r.names)
+				if r.job.DNS == "" { // a server of the user's own is asked as told
+					dns.byLink = r.resolveName
+				}
 				dns.logf = r.env.Logf
 				if err := dns.check(ctx); err != nil {
 					if overlayOf(r.job.Profiles[n].Tunnel) != "i2p" { // I2P alone reaches no DNS server

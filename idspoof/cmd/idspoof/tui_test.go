@@ -2,6 +2,9 @@ package main
 
 import (
 	"fmt"
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/tunnel"
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/vpn"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -237,5 +240,38 @@ func TestThroughAndWrapReachTheStart(t *testing.T) {
 	m, _ = press(t, m, "v")
 	if m.tunnel.via != "" {
 		t.Errorf("the server itself is offered: %q", m.tunnel.via)
+	}
+}
+
+func TestLogWindowFollowsAndScrolls(t *testing.T) {
+	m := testTUI(t)
+	m.width, m.height = 100, 20
+	var b strings.Builder
+	for i := range 80 {
+		fmt.Fprintf(&b, "2026-12-09 06:00:%02d line %d\n", i%60, i)
+	}
+	if err := os.WriteFile(vpn.LogPath(cfg.StateDir), []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tunnel.StateDir = cfg.StateDir
+	m, _ = press(t, m, "V")
+	if m.flow.kind != ovLog || !strings.Contains(m.View(), "line 79") || !strings.Contains(m.View(), "following") {
+		t.Fatalf("not at the end:\n%s", m.View())
+	}
+	m, _ = press(t, m, "k", "k", "k")
+	if m.flow.follow || strings.Contains(m.View(), "line 79") {
+		t.Error("scrolling back still follows")
+	}
+	m, _ = press(t, m, "G")
+	if !m.flow.follow || !strings.Contains(m.View(), "line 79") {
+		t.Error("G does not follow again")
+	}
+	os.WriteFile(vpn.LogPath(cfg.StateDir), []byte(b.String()+"2026-12-09 06:01:00 connected: new\n"), 0o600)
+	next, _ := m.Update(logTickMsg{})
+	if m = next.(mainModel); !strings.Contains(m.View(), "connected: new") {
+		t.Error("new lines do not appear")
+	}
+	if m, _ = press(t, m, "esc"); m.flow.kind != ovNone {
+		t.Error("esc does not close it")
 	}
 }

@@ -138,7 +138,9 @@ func (t TorConf) torrc(data string, port int) (string, error) {
 			if prog == "" {
 				return "", fmt.Errorf("%s bridges need a transport program (set transport)", k)
 			}
-			if !filepath.IsAbs(prog) || !pathRe.MatchString(prog) {
+			// A program found here is a full path already; one from the
+			// profile must be.
+			if t.Transport != "" && !filepath.IsAbs(prog) || !pathRe.MatchString(prog) {
 				return "", fmt.Errorf("transport must be the full path of a program")
 			}
 			fmt.Fprintf(&b, "ClientTransportPlugin %s exec %s\n", k, prog)
@@ -213,7 +215,11 @@ func OpenTor(ctx context.Context, t TorConf, e Env) (Link, error) {
 		res.Close()
 		return nil, err
 	}
-	return openChild(ctx, c, port, res, false)
+	l, err := openChild(ctx, c, port, res, false)
+	if cl, ok := l.(*childLink); ok {
+		cl.resolves = true
+	}
+	return l, err
 }
 
 // I2PConf are the settings of an I2P profile.

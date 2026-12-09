@@ -36,14 +36,16 @@ const (
 	ovGen
 	ovBoot
 	ovExits
+	ovLog
 )
 
 // flowModel is the modal layer drawn over the tabs: previews, progress,
 // results, the revert guard and the profile forms.
 type flowModel struct {
-	kind  overlayKind
-	title string
-	lines []string // body of confirm and result overlays
+	kind   overlayKind
+	title  string
+	lines  []string // body of confirm and result overlays
+	follow bool     // the log window shows its newest lines
 	// scroll is the first visible body line of a result overlay.
 	scroll   int
 	pending  spoofer.Options // options waiting for confirmation
@@ -347,6 +349,8 @@ func (m mainModel) updateOverlay(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.updateBoot(k)
 	case ovExits:
 		return m.updateExits(k)
+	case ovLog:
+		return m.updateLog(k)
 	case ovGen:
 		switch k {
 		case "enter", "r", "R":
@@ -846,6 +850,8 @@ func (m mainModel) viewOverlay(width int) string {
 		return boxStyle(colorCyan, w).Render(b.String())
 	case ovExits:
 		return m.viewExits(w)
+	case ovLog:
+		return m.viewLog(w)
 	case ovBoot:
 		nowText := f.bootNow.Summary()
 		if f.bootDefault {

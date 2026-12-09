@@ -99,6 +99,9 @@ func (m mainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.flow.kind != ovNone {
 			if k := msg.String(); k == "pgup" || k == "pgdown" {
 				next, _ := m.scrolled(k)
+				if next.flow.kind == ovLog {
+					next = next.atLine(0)
+				}
 				return next, nil
 			}
 			return m.updateOverlay(msg)
@@ -167,6 +170,9 @@ func (m mainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "e", "E":
 			return m.openExits()
 
+		case "V":
+			return m.openLog()
+
 		case "o", "O":
 			m.lastMsg, m.lastOK = "opening the browser...", true
 			return m, openBrowser
@@ -208,6 +214,8 @@ func (m mainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleOpDone(msg)
 	case guardTickMsg:
 		return m.handleGuardTick()
+	case logTickMsg:
+		return m.refreshLog()
 	case liveMsg:
 		m.tunnel.live = msg
 		return m, nil
@@ -354,6 +362,9 @@ func (m mainModel) room(top, bottom string) int {
 func (m mainModel) parts() (top, page, bottom string) {
 	contentWidth := max(m.width, 80)
 	top = m.renderBanner() + "\n" + m.renderTabBar() + "\n\n"
+	if m.flow.kind == ovLog {
+		top += m.logHead(contentWidth)
+	}
 	switch {
 	case m.flow.kind != ovNone: // a modal replaces the page while open
 		page = m.viewOverlay(contentWidth)
@@ -515,6 +526,7 @@ func (m mainModel) renderHelpBar() string {
 		{"B", "Boot"},
 		{"E", "Exits"},
 		{"O", "Browser"},
+		{"V", "Log"},
 		{"Tab", "Switch"},
 		{"1-5", "Jump"},
 		{"\u2191\u2193/jk", "Nav"},

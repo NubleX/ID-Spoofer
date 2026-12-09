@@ -147,8 +147,9 @@ func (c *child) waitReady(ctx context.Context, ready <-chan struct{}) error {
 // childLink is a proxyLink whose server is our own child.
 type childLink struct {
 	*proxyLink
-	child *child
-	res   resources
+	child    *child
+	res      resources
+	resolves bool // Tor: names can be resolved at its exit
 }
 
 // resources are what a running child needs around it.
@@ -201,5 +202,5 @@ func openChild(ctx context.Context, c *child, port int, res resources, udp bool)
 	}
 	p := l.(*proxyLink)
 	p.udp = udp
-	return &childLink{p, c, res}, nil
+	return &childLink{proxyLink: p, child: c, res: res}, nil
 }

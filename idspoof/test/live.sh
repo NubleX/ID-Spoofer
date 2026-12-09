@@ -1,7 +1,7 @@
 #!/bin/bash
 # Full and proxy mode against the real Tor and I2P networks, for the online
 # test machines. Runs in its own network namespace, so the machine keeps its
-# own connection. Needs root, tor, i2pd, snowflake-client, lyrebird, nft, curl and python3.
+# own connection. Needs root, tor, i2pd, snowflake-client, obfs4proxy or lyrebird, nft, curl and python3.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [[ $EUID -eq 0 ]] || { echo "needs root"; exit 1; }

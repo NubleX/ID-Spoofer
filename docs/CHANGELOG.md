@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `V` in the TUI: the connection log, live
 - **Tor bridges**: `vpn up tor-snowflake` and `tor-obfs4`, with the built-in bridges of Tor Browser, presets in the TUI, and the transport program found by itself
 - The local SOCKS5 port carries UDP too (UDP ASSOCIATE)
 - **Chains** (`vpn up --through`): one connection inside another, such as a WireGuard server through a phone or Tor. The persona survives, because only the last server unpacks the packets
@@ -43,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Through Tor, names are resolved by Tor itself. Many DNS servers refuse Tor exits, and the encrypted fallback timed out until the connection was restarted
+- Selecting None on the Tunnel tab left a running tunnel on; it now stops it
 - `restore --mac` and `restore --netident` switched the VPN off too
 - A persona applied or restored while connected did not reach the running tunnel
 - `vpn status` without sudo said "Not connected" while a tunnel started with sudo was running

@@ -85,6 +85,10 @@ type resolver struct {
 	tr    *http.Transport
 	logf  Logf
 
+	// byLink resolves A records through the connection itself (Tor). It
+	// returns errors.ErrUnsupported when the link cannot.
+	byLink func(context.Context, string) (netip.Addr, error)
+
 	mu     sync.Mutex
 	logged time.Time
 	second bool // Quad9 turned this exit away
@@ -111,6 +115,14 @@ func newResolver(spec dnsSpec, dial DialFunc, udp func() bool, names *fakeNames)
 // It runs before the system is changed, so a server that does not answer is
 // an error message and not a machine without DNS.
 func (r *resolver) check(ctx context.Context) error {
+	if r.byLink != nil {
+		if _, err := r.byLink(ctx, "torproject.org"); !errors.Is(err, errors.ErrUnsupported) {
+			if err != nil {
+				return fmt.Errorf("the connection does not resolve names: %w", err)
+			}
+			return nil
+		}
+	}
 	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 1, RecursionDesired: true})
 	b.StartQuestions()
 	b.Question(dnsmessage.Question{Name: dnsmessage.MustNewName("."), Type: dnsmessage.TypeNS, Class: dnsmessage.ClassINET})
@@ -243,6 +255,11 @@ func (r *resolver) resolve(ctx context.Context, q []byte) []byte {
 	if localOnly(name) {
 		return reply(h, &question, dnsmessage.RCodeNameError, netip.Addr{})
 	}
+	if r.byLink != nil {
+		if out, ok := r.viaLink(ctx, h, &question); ok {
+			return out
+		}
+	}
 	for range 2 { // a kept connection may have died without a word
 		var out []byte
 		if out, err = r.exchange(ctx, q); err == nil && len(out) >= 12 {
@@ -256,6 +273,37 @@ func (r *resolver) resolve(ctx context.Context, q []byte) []byte {
 	}
 	r.complain(err)
 	return reply(h, &question, dnsmessage.RCodeServerFailure, netip.Addr{})
+}
+
+// viaLink answers through the connection when it resolves names itself. It
+// gives IPv4 only: the tunnel carries no IPv6, and asking for it would wait
+// for a DNS server for nothing.
+func (r *resolver) viaLink(ctx context.Context, h dnsmessage.Header, q *dnsmessage.Question) ([]byte, bool) {
+	switch q.Type {
+	case dnsmessage.TypeA:
+	case dnsmessage.TypeAAAA, dnsmessage.TypeHTTPS, dnsmessage.TypeSVCB:
+		if _, err := r.byLink(ctx, "."); errors.Is(err, errors.ErrUnsupported) {
+			return nil, false
+		}
+		return reply(h, q, dnsmessage.RCodeSuccess, netip.Addr{}), true
+	default:
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, dnsTimeout)
+	defer cancel()
+	a, err := r.byLink(ctx, strings.TrimSuffix(q.Name.String(), "."))
+	switch {
+	case errors.Is(err, errors.ErrUnsupported):
+		return nil, false
+	case errors.Is(err, errNoSuchName):
+		return reply(h, q, dnsmessage.RCodeNameError, netip.Addr{}), true
+	case err != nil:
+		r.complain(err)
+		return reply(h, q, dnsmessage.RCodeServerFailure, netip.Addr{}), true
+	case !a.Is4():
+		return reply(h, q, dnsmessage.RCodeSuccess, netip.Addr{}), true
+	}
+	return reply(h, q, dnsmessage.RCodeSuccess, a), true
 }
 
 func reply(h dnsmessage.Header, q *dnsmessage.Question, code dnsmessage.RCode, a netip.Addr) []byte {

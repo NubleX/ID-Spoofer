@@ -362,6 +362,7 @@ idspoof version
 | `E` | Your exits: connect (`Enter`), check, start again, new address, remove, new |
 | `j` `k`, arrows, `PgUp` `PgDn` | Scroll the Dashboard and Status tabs; `PgUp` and `PgDn` work everywhere |
 | `O` | Open a browser that matches the persona |
+| `V` | The connection log, live, to see what a connection is doing |
 | `L` | Reopen the last result |
 | Tunnel tab: `n` `p` `g` `t` `m` `d` | New profile from a preset, paste a config, generate keys, test, toggle mode, delete |
 | Tunnel tab: `u` `f` `x` | Connect, connect with failover over all profiles, stop |

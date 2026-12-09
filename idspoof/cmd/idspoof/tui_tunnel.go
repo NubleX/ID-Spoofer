@@ -204,6 +204,11 @@ func (m tunnelModel) Update(msg tea.Msg) (tunnelModel, tea.Cmd) {
 			}
 		}
 		it.checked = true
+		// "None" means no tunnel, also for the one that runs now.
+		if it.opKey == "tunnel-none" && m.live.status.Running {
+			m.say(true, "stopping the running tunnel")
+			return m, func() tea.Msg { return stopTunnelMsg{} }
+		}
 	case "left", "h", "right", "l":
 		list := m.profilesFor(proto)
 		if len(list) < 2 {
