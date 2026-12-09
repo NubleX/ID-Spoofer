@@ -191,7 +191,11 @@ func OpenI2P(ctx context.Context, conf I2PConf, e Env) (Link, error) {
 		return nil, err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "log = stdout\nloglevel = warn\nnotransit = true\nfloodfill = false\n")
+	level := "warn"
+	if Trace {
+		level = "info"
+	}
+	fmt.Fprintf(&b, "log = stdout\nloglevel = %s\nnotransit = true\nfloodfill = false\n", level)
 	fmt.Fprintf(&b, "[http]\nenabled = false\n[sam]\nenabled = false\n[bob]\nenabled = false\n[i2cp]\nenabled = false\n[i2pcontrol]\nenabled = false\n")
 	fmt.Fprintf(&b, "[socksproxy]\nenabled = true\naddress = 127.0.0.1\nport = %d\n", socks)
 	fmt.Fprintf(&b, "[httpproxy]\nenabled = %v\naddress = 127.0.0.1\nport = %d\n", conf.Outproxy != "", web)
@@ -231,7 +235,11 @@ func OpenI2P(ctx context.Context, conf I2PConf, e Env) (Link, error) {
 			break
 		}
 	}
-	c, err := startChild(bin, dir, args, childOpts{User: account})
+	c, err := startChild(bin, dir, args, childOpts{User: account, Line: func(l string) {
+		if Trace {
+			e.Logf("i2pd: %s", l)
+		}
+	}})
 	if err != nil {
 		res.Close()
 		return nil, err

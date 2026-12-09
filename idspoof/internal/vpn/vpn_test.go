@@ -93,7 +93,7 @@ func echoThroughExit(t *testing.T, out Outbound) {
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, big) }))
 	defer web.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	link, err := DialWG(ctx, conf, out, t.Logf)
 	if err != nil {
@@ -113,7 +113,8 @@ func echoThroughExit(t *testing.T, out Outbound) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{DialContext: d.(proxy.ContextDialer).DialContext}}
+	// The race detector makes the encryption very slow on some machines.
+	client := http.Client{Timeout: 90 * time.Second, Transport: &http.Transport{DialContext: d.(proxy.ContextDialer).DialContext}}
 	start := time.Now()
 	resp, err := client.Get(at(web.URL, "198.51.100.1"))
 	if err != nil {

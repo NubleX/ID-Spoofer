@@ -33,14 +33,6 @@ jobs:
           go-version-file: idspoof/go.mod
           cache-dependency-path: idspoof/go.sum
       - run: go vet ./...
-      - if: runner.os == 'macOS'
-        name: Speed of WireGuard
-        run: |
-          sysctl hw.ncpu kern.ipc.maxsockbuf net.inet.udp.recvspace net.inet.udp.maxdgram
-          netstat -s -p udp | grep -i -E 'drop|full|received|output'
-          go test -count=3 -run 'WireGuard(PlainBind|ThroughSocks)' -v ./internal/vpn | grep -E 'bytes|---'
-          netstat -s -p udp | grep -i -E 'drop|full|received|output'
-          go test -race -count=2 -run 'WireGuard(PlainBind|ThroughSocks)' -v ./internal/vpn | grep -E 'bytes|---'
       - run: go test ${{ runner.os != 'Windows' && '-race' || '' }} ./...
       - run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/idspoof" ./cmd/idspoof && "$RUNNER_TEMP/idspoof" version
 

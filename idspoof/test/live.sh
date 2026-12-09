@@ -15,7 +15,11 @@ cleanup() {
 }
 in_ns() { ip netns exec $NS "$@"; }
 vpn() { in_ns "$W/idspoof" --state-dir "$W/state" vpn "$@"; }
-log() { echo "--- log"; cat "$W/state/vpn.log"; }
+log() {
+	echo "--- log"; grep -v 'i2pd: \|trace: ' "$W/state/vpn.log"
+	echo "--- i2pd, start"; grep 'i2pd: ' "$W/state/vpn.log" | head -60
+	echo "--- i2pd, most frequent"; grep 'i2pd: ' "$W/state/vpn.log" | sed -E 's/^[^ ]+ [^ ]+ i2pd: [^ ]+ //; s/[A-Za-z0-9~=-]{20,}/ID/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -40
+}
 trap cleanup EXIT
 
 ip netns add $NS
@@ -42,7 +46,7 @@ istor -x socks5h://127.0.0.1:11080
 vpn down
 
 echo "== Tor with I2P next to it, full mode"
-vpn up tor --with i2p --mode full || { log; exit 1; }
+IDSPOOF_TRACE=1 vpn up tor --with i2p --mode full || { log; exit 1; }
 istor || { log; exit 1; }
 ok=; for _ in 1 2 3 4; do page http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/ && ok=1 && break; done
 [[ -n "$ok" ]] || { echo "the .onion site did not load"; log; exit 1; }
