@@ -61,6 +61,8 @@ if [[ "$(uname -s)" == Darwin ]]; then
 	sleep 2
 fi
 
+servers() { if [[ "$(uname -s)" == Darwin ]]; then scutil --dns | sed '/^DNS configuration (for scoped/,$d' | awk '/nameserver/{print $3}' | tr '\n' ' '; netstat -rn -f inet | grep -c '^default'; fi; }
+before="$(servers)"
 echo "== before"
 tor false || { echo "no direct connection to start with"; exit 1; }
 
@@ -69,11 +71,24 @@ vpn up tor --mode full || die "up"
 tor true || die "traffic does not go through Tor"
 sleep 15
 tor true || die "it stopped working after a while"
+if [[ "$(uname -s)" == Darwin ]]; then
+	# The way to the router must survive a new look for its address, and no
+	# name may be asked for beside the tunnel.
+	from="$(wc -l <"$STATE/wire.log")"
+	gw="$(route -n get -ifscope "$card" default | awk '/gateway:/{print $2}')"
+	for _ in 1 2 3; do
+		arp -n -d "$gw" ifscope "$card" >/dev/null 2>&1; arp -n -d "$gw" >/dev/null 2>&1
+		tor true || die "lost the way to the router"
+	done
+	dig +time=5 +tries=1 +short check.torproject.org | grep -q . || die "programs that read resolv.conf have no DNS"
+	tail -n "+$from" "$STATE/wire.log" | grep -E '\.53( >|:)' && die "DNS beside the tunnel"
+fi
 vpn status
 
 echo "== down"
 vpn down || die "down"
 tor false || die "the direct connection did not come back"
+[[ "$(servers)" == "$before" ]] || die "DNS was $before and is now $(servers)"
 
 echo "== crash"
 vpn up tor --mode full || die "second up"

@@ -178,20 +178,26 @@ func TestGoesOut(t *testing.T) {
 	}
 }
 
-func TestDefaultInterface(t *testing.T) {
-	const table = `Routing tables
-
-Internet:
-Destination        Gateway            Flags               Netif Expire
-default            link#20            UCSg                utun4
-default            192.168.64.1       UGScIg                en0
-127                127.0.0.1          UCS                   lo0
-`
-	if got := defaultInterface(table); got != "en0" {
-		t.Errorf("got %q", got)
-	}
-	if got := defaultInterface(""); got != "" {
-		t.Errorf("got %q", got)
+func TestReadRoutes(t *testing.T) {
+	const head = "Routing tables\n\nInternet:\nDestination        Gateway            Flags               Netif Expire\n"
+	for name, c := range map[string]struct {
+		table string
+		want  uplinkRoute
+	}{
+		"empty":  {"", uplinkRoute{}},
+		"no VPN": {"default  192.168.64.1  UGScg  en0\n127  127.0.0.1  UCS  lo0\n", uplinkRoute{card: "en0", gateway: "192.168.64.1"}},
+		"two cards": {"default  10.0.0.1  UGScg  en1\ndefault  192.168.64.1  UGScIg  en0\n",
+			uplinkRoute{card: "en1", gateway: "10.0.0.1"}},
+		"ours": {"0/1  utun4  UScg  utun4\ndefault  192.168.64.1  UGScg  en0\ndefault  192.168.64.1  UGScIg  en0\n128.0/1  utun4  USc  utun4\n",
+			uplinkRoute{card: "en0", gateway: "192.168.64.1", scoped: true, halved: true}},
+		"new network": {"0/1  utun4  UScg  utun4\ndefault  10.0.0.1  UGScg  en0\ndefault  192.168.64.1  UGScIg  en0\n",
+			uplinkRoute{card: "en0", gateway: "10.0.0.1", halved: true}},
+		"another VPN is primary": {"default  link#20  UCSg  utun4\ndefault  192.168.64.1  UGScIg  en0\n",
+			uplinkRoute{card: "en0", gateway: "192.168.64.1", scoped: true}},
+	} {
+		if got := readRoutes(head + c.table); got != c.want {
+			t.Errorf("%s: got %+v", name, got)
+		}
 	}
 }
 

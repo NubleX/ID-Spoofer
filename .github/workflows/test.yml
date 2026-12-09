@@ -152,9 +152,7 @@ jobs:
       - if: runner.os == 'Windows'
         run: test/boot-os.sh bin/idspoof.exe
       - if: runner.os == 'macOS' && !cancelled()
-        run: brew install --quiet tor && sudo env "PATH=$PATH" test/mac-arp.sh bin/idspoof
-      - if: runner.os == 'macOS' && !cancelled()
-        run: sudo env "PATH=$PATH" test/full-os.sh bin/idspoof
+        run: brew install --quiet tor && sudo env "PATH=$PATH" test/full-os.sh bin/idspoof
       - if: runner.os == 'Windows' && !cancelled()
         run: |
           packaging/wintun.sh wintun && cp wintun/amd64/wintun.dll bin/
