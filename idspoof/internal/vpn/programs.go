@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,12 +22,76 @@ type TorConf struct {
 	// Bridges hide from the network that Tor is in use. Each is a bridge line
 	// as handed out by bridges.torproject.org.
 	Bridges []string `yaml:"bridges"`
-	// Transport is the program for obfuscated bridges, such as obfs4proxy.
+	// Bridge picks the built-in bridges of Tor Browser: snowflake or obfs4.
+	Bridge string `yaml:"bridge"`
+	// Transport is the program for obfuscated bridges. Empty finds it:
+	// snowflake-client, or lyrebird or obfs4proxy.
 	Transport string `yaml:"transport"`
 	// Country limits the exit to one country, as a two-letter code.
 	Country string `yaml:"country"`
 	// upstream is a local SOCKS port Tor itself must go through.
 	upstream string
+	// programs are the transport programs found, by kind.
+	programs map[string]string
+}
+
+// transportPrograms are the programs that speak each kind of bridge.
+var transportPrograms = map[string][]string{
+	"snowflake": {"snowflake-client"},
+	"obfs4":     {"lyrebird", "obfs4proxy"},
+	"webtunnel": {"lyrebird"},
+	"meek_lite": {"lyrebird", "obfs4proxy"},
+}
+
+// bridges returns the bridge lines to use.
+func (t TorConf) bridges() ([]string, error) {
+	if t.Bridge == "" || len(t.Bridges) > 0 {
+		return t.Bridges, nil
+	}
+	b, ok := builtinBridges[t.Bridge]
+	if !ok {
+		return nil, fmt.Errorf("bridge must be snowflake or obfs4, not %q", t.Bridge)
+	}
+	return b, nil
+}
+
+// kinds lists the transports the bridges need.
+func bridgeKinds(lines []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, l := range lines {
+		f := strings.Fields(strings.TrimPrefix(strings.TrimSpace(l), "Bridge "))
+		if len(f) > 0 && !strings.Contains(f[0], ":") && !seen[f[0]] {
+			seen[f[0]] = true
+			out = append(out, f[0])
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// findTransports looks up a program for every kind of bridge in use.
+func (t *TorConf) findTransports() error {
+	lines, err := t.bridges()
+	if err != nil {
+		return err
+	}
+	t.programs = map[string]string{}
+	for _, k := range bridgeKinds(lines) {
+		if t.Transport != "" {
+			continue
+		}
+		names, ok := transportPrograms[k]
+		if !ok {
+			return fmt.Errorf("%s bridges need a transport program (set transport)", k)
+		}
+		p, err := findProgram(names...)
+		if err != nil {
+			return fmt.Errorf("%s bridges need %s: install it (Debian and Ubuntu: apt install %s)", k, names[0], names[0])
+		}
+		t.programs[k] = p
+	}
+	return nil
 }
 
 var (
@@ -52,27 +117,31 @@ func (t TorConf) torrc(data string, port int) (string, error) {
 		}
 		fmt.Fprintf(&b, "ExitNodes {%s}\nStrictNodes 1\n", t.Country)
 	}
-	if len(t.Bridges) > 0 {
+	lines, err := t.bridges()
+	if err != nil {
+		return "", err
+	}
+	if len(lines) > 0 {
 		b.WriteString("UseBridges 1\n")
-		kinds := map[string]bool{}
-		for _, l := range t.Bridges {
+		for _, l := range lines {
 			l = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), "Bridge "))
 			if !bridgeRe.MatchString(l) {
 				return "", fmt.Errorf("a bridge line has unexpected characters")
 			}
-			if f := strings.Fields(l)[0]; !strings.Contains(f, ":") {
-				kinds[f] = true
-			}
 			fmt.Fprintf(&b, "Bridge %s\n", l)
 		}
-		for k := range kinds {
-			if t.Transport == "" {
+		for _, k := range bridgeKinds(lines) {
+			prog := t.Transport
+			if prog == "" {
+				prog = t.programs[k]
+			}
+			if prog == "" {
 				return "", fmt.Errorf("%s bridges need a transport program (set transport)", k)
 			}
-			if !filepath.IsAbs(t.Transport) || !pathRe.MatchString(t.Transport) {
+			if !filepath.IsAbs(prog) || !pathRe.MatchString(prog) {
 				return "", fmt.Errorf("transport must be the full path of a program")
 			}
-			fmt.Fprintf(&b, "ClientTransportPlugin %s exec %s\n", k, t.Transport)
+			fmt.Fprintf(&b, "ClientTransportPlugin %s exec %s\n", k, prog)
 		}
 	}
 	return b.String(), nil
@@ -87,6 +156,12 @@ func OpenTor(ctx context.Context, t TorConf, e Env) (Link, error) {
 	bin, err := findProgram("tor")
 	if err != nil {
 		return nil, err
+	}
+	if err := t.findTransports(); err != nil {
+		return nil, err
+	}
+	if lines, _ := t.bridges(); len(lines) > 0 {
+		e.Logf("tor: through %d %s bridges", len(lines), strings.Join(bridgeKinds(lines), ", "))
 	}
 	port, err := freePort()
 	if err != nil {

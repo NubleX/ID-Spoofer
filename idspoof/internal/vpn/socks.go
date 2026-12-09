@@ -5,13 +5,14 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/xjasonlyu/tun2socks/v2/transport/socks5"
 )
 
-// SocksServer is the local SOCKS5 port of proxy mode. It answers CONNECT only
-// and passes names on unresolved.
+// SocksServer is the local SOCKS5 port of proxy mode. It answers CONNECT and
+// UDP ASSOCIATE, and passes names on unresolved.
 type SocksServer struct {
 	l    net.Listener
 	dial DialFunc
@@ -101,7 +102,12 @@ func (s *SocksServer) serve(c net.Conn) {
 		return
 	}
 	reply := func(code byte) { c.Write([]byte{5, code, 0, 1, 0, 0, 0, 0, 0, 0}) }
-	if req[1] != 1 {
+	switch req[1] {
+	case 1:
+	case 3:
+		s.associate(c)
+		return
+	default:
 		reply(repNoCommand)
 		return
 	}
@@ -118,4 +124,103 @@ func (s *SocksServer) serve(c net.Conn) {
 	stop := context.AfterFunc(s.ctx, func() { c.Close(); far.Close() })
 	defer stop()
 	relay(c, far)
+}
+
+// UDP association limits.
+const (
+	udpPeers     = 256
+	socksUDPIdle = 2 * time.Minute
+)
+
+// associate carries the UDP of one client for as long as its TCP connection
+// stays open (RFC 1928, section 7). Only the program that asked may use it.
+func (s *SocksServer) associate(c net.Conn) {
+	pc, err := net.ListenPacket("udp", net.JoinHostPort(c.LocalAddr().(*net.TCPAddr).IP.String(), "0"))
+	if err != nil {
+		c.Write([]byte{5, repFailed, 0, 1, 0, 0, 0, 0, 0, 0})
+		return
+	}
+	defer pc.Close()
+	roomy(pc)
+	b := append([]byte{5, repOK, 0}, socks5.ParseAddr(pc.LocalAddr())...)
+	if _, err := c.Write(b); err != nil {
+		return
+	}
+	c.SetDeadline(time.Time{})
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	go func() { // the association ends with its TCP connection
+		io.Copy(io.Discard, c)
+		cancel()
+		pc.Close()
+	}()
+	owner := c.RemoteAddr().(*net.TCPAddr).IP
+	var mu sync.Mutex
+	var client net.Addr
+	peers := map[string]net.Conn{}
+	buf := make([]byte, 65535)
+	for {
+		n, from, err := pc.ReadFrom(buf)
+		if err != nil {
+			return
+		}
+		u, ok := from.(*net.UDPAddr)
+		if !ok || !u.IP.Equal(owner) {
+			continue
+		}
+		mu.Lock()
+		if client == nil {
+			client = from
+		}
+		mine := client.String() == from.String()
+		mu.Unlock()
+		if !mine {
+			continue
+		}
+		to, payload, err := socks5.DecodeUDPPacket(buf[:n])
+		if err != nil || buf[2] != 0 { // fragments are not supported, as is common
+			continue
+		}
+		key := to.String()
+		mu.Lock()
+		far := peers[key]
+		full := len(peers) >= udpPeers
+		mu.Unlock()
+		if far == nil {
+			if full {
+				continue
+			}
+			dctx, dcancel := context.WithTimeout(ctx, dialTimeout)
+			far, err = s.dial(dctx, "udp", key)
+			dcancel()
+			if err != nil {
+				continue
+			}
+			mu.Lock()
+			peers[key] = far
+			mu.Unlock()
+			go func(far net.Conn, to socks5.Addr) {
+				defer func() {
+					far.Close()
+					mu.Lock()
+					delete(peers, to.String())
+					mu.Unlock()
+				}()
+				stop := context.AfterFunc(ctx, func() { far.Close() })
+				defer stop()
+				rb := make([]byte, 65535)
+				for {
+					far.SetReadDeadline(time.Now().Add(socksUDPIdle))
+					m, err := far.Read(rb)
+					if err != nil {
+						return
+					}
+					if pkt, err := socks5.EncodeUDPPacket(to, rb[:m]); err == nil {
+						pc.WriteTo(pkt, from)
+					}
+				}
+			}(far, append(socks5.Addr(nil), to...))
+		}
+		far.Write(payload)
+	}
 }

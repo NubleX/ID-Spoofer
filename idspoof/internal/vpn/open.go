@@ -119,7 +119,16 @@ func Check(tunnel, body string) error {
 		if err := strict(body, &c); err != nil {
 			return err
 		}
-		_, err := c.torrc("/", 1)
+		// The transport programs are looked for when connecting.
+		lines, err := c.bridges()
+		if err != nil {
+			return err
+		}
+		c.programs = map[string]string{}
+		for _, k := range bridgeKinds(lines) {
+			c.programs[k] = "/checked/later"
+		}
+		_, err = c.torrc("/", 1)
 		return err
 	case "i2p":
 		var c I2PConf

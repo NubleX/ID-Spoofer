@@ -1,7 +1,7 @@
 #!/bin/bash
 # Full and proxy mode against the real Tor and I2P networks, for the online
 # test machines. Runs in its own network namespace, so the machine keeps its
-# own connection. Needs root, tor, i2pd, nft, curl and python3.
+# own connection. Needs root, tor, i2pd, snowflake-client, lyrebird, nft, curl and python3.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [[ $EUID -eq 0 ]] || { echo "needs root"; exit 1; }
@@ -44,6 +44,17 @@ page() { in_ns timeout 90 python3 -c 'import sys,urllib.request as u; r=u.urlope
 echo "== Tor, proxy mode"
 vpn up tor --mode proxy || { log; exit 1; }
 istor -x socks5h://127.0.0.1:11080
+vpn down
+
+echo "== Tor through obfs4 bridges, proxy mode"
+vpn up tor-obfs4 --mode proxy || { log; exit 1; }
+istor -x socks5h://127.0.0.1:11080 || { log; exit 1; }
+vpn down
+
+# Snowflake needs UDP for WebRTC; in full mode that goes through the relay.
+echo "== Tor through Snowflake, full mode"
+vpn up tor-snowflake --mode full || { log; exit 1; }
+istor || { log; exit 1; }
 vpn down
 
 echo "== Tor with I2P next to it, full mode"

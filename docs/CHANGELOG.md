@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Tor bridges**: `vpn up tor-snowflake` and `tor-obfs4`, with the built-in bridges of Tor Browser, presets in the TUI, and the transport program found by itself
+- The local SOCKS5 port carries UDP too (UDP ASSOCIATE)
 - **Chains** (`vpn up --through`): one connection inside another, such as a WireGuard server through a phone or Tor. The persona survives, because only the last server unpacks the packets
 - **Wrapped WireGuard**: exits also take it inside QUIC and TLS on the next port; the client falls back from plain to QUIC to TLS by itself (`--wrap` to choose). Uses quic-go (MIT)
 - `idspoof browser`, and `O` in the TUI: a throwaway Firefox whose user agent, platform, graphics and fonts match the persona; `--uniform` for Mullvad Browser or Tor Browser

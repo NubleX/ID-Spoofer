@@ -323,14 +323,22 @@ func allPresets() []Preset {
 			m["port"] = port
 			return m, nil
 		}),
-		yamlPreset("tor-options", "tor", "Tor with options", "Choose an exit country, or a bridge where Tor is blocked.", []Field{
+		yamlPreset("tor-snowflake", "tor", "Tor through Snowflake", "Looks like a video call through volunteers' browsers, so the network does not see Tor. Needs snowflake-client.", nil,
+			func(map[string]string) (map[string]any, error) { return map[string]any{"bridge": "snowflake"}, nil }),
+		yamlPreset("tor-obfs4", "tor", "Tor through obfs4 bridges", "Looks like random bytes, so the network does not see Tor. Uses the public bridges of Tor Browser. Needs lyrebird or obfs4proxy.", nil,
+			func(map[string]string) (map[string]any, error) { return map[string]any{"bridge": "obfs4"}, nil }),
+		yamlPreset("tor-options", "tor", "Tor with options", "Choose an exit country, or your own bridges from bridges.torproject.org.", []Field{
 			{Key: "country", Label: "Exit country, e.g. de (optional)", Optional: true},
-			{Key: "bridge", Label: "Bridge line (optional)", Optional: true},
+			{Key: "bridge", Label: "Bridge line, or snowflake / obfs4 (optional)", Optional: true},
 			{Key: "transport", Label: "Bridge program, full path (optional)", Optional: true},
 		}, func(v map[string]string) (map[string]any, error) {
 			m, _ := plain("country", "transport")(v)
-			if v["bridge"] != "" {
-				m["bridges"] = []string{v["bridge"]}
+			switch b := v["bridge"]; b {
+			case "":
+			case "snowflake", "obfs4":
+				m["bridge"] = b
+			default:
+				m["bridges"] = []string{b}
 			}
 			return m, nil
 		}),

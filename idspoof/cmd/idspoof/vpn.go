@@ -130,7 +130,7 @@ func pickProfiles(store *profile.Store, names []string) ([]vpn.Profile, string, 
 	if len(names) == 0 {
 		switch len(saved) {
 		case 0:
-			return nil, "", errors.New("no saved profile yet: use `idspoof vpn import`, or `idspoof vpn up tor`")
+			return nil, "", errors.New("no saved profile yet: use `idspoof vpn import`, or `idspoof vpn up tor` (or tor-snowflake, tor-obfs4)")
 		case 1:
 			names = []string{saved[0].Name}
 		default:
@@ -167,6 +167,8 @@ func pickProfiles(store *profile.Store, names []string) ([]vpn.Profile, string, 
 			}
 		case n == "tor" || n == "i2p":
 			out = append(out, vpn.Profile{Name: n, Tunnel: n})
+		case n == "tor-snowflake" || n == "tor-obfs4":
+			out = append(out, vpn.Profile{Name: n, Tunnel: "tor", Body: "bridge: " + strings.TrimPrefix(n, "tor-") + "\n"})
 		default:
 			return nil, "", fmt.Errorf("no profile called %q; see `idspoof vpn list`", n)
 		}

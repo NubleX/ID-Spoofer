@@ -30,6 +30,7 @@ Dropped: the check for duplicate MAC addresses. A clash is too unlikely to justi
 
 - A persona through a rooted Android phone (`--kernel` there). No rooted phone to test on.
 - `idspoof browser` tested on macOS, Windows and with Firefox from a snap. So far only Linux with Firefox ESR 153. Chromium browsers are left out on purpose.
+- WireGuard inside TLS through a TCP-only link (`--through tor`) reached about 10 KB/s on GitHub's macOS machines in tests, where Linux needs under a second for a megabyte. The data arrives intact; the cause is not found.
 - Wrapped WireGuard to a provider: only exits of ID-Spoofer offer QUIC and TLS. Providers would need MASQUE or their own obfuscation.
 - URnetwork. `urnet-client` v4.0.6 was tried and left out: its SOCKS mode and its modes without a TUN device send traffic directly instead of through the network. Its Go library could be linked instead.
 - AmneziaWG, to hide WireGuard from network filters.

@@ -165,6 +165,18 @@ Three things identify you separately: your address, the shape of your packets (T
 
 For a new address and a persona at once, use a WireGuard server or `exit deploy --kernel`. A persona applied or restored while connected reaches the running tunnel.
 
+### Tor bridges
+
+Bridges hide from your network that you use Tor. Snowflake looks like a video call through volunteers' browsers; obfs4 looks like random bytes.
+
+```bash
+sudo apt install snowflake-client lyrebird
+idspoof vpn up tor-snowflake
+idspoof vpn up tor-obfs4
+```
+
+Both use the public bridges that come with Tor Browser, which a censor may block. Private ones come from bridges.torproject.org: in the TUI choose Tor, then `n` and "Tor with options", and paste a bridge line. The TUI also has presets for both. In full mode Snowflake's UDP goes through ID-Spoofer's own relay, so it never loops into the tunnel.
+
 ### Chains and wrapped WireGuard
 
 ```bash

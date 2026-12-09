@@ -71,7 +71,7 @@ jobs:
         with:
           go-version-file: idspoof/go.mod
           cache-dependency-path: idspoof/go.sum
-      - run: sudo apt-get update -q && sudo apt-get install -y -q tor i2pd nftables iproute2 curl python3
+      - run: sudo apt-get update -q && sudo apt-get install -y -q tor i2pd snowflake-client lyrebird nftables iproute2 curl python3
       - run: sudo systemctl stop tor i2pd || true
       - run: sudo env "PATH=$PATH" test/live.sh
 
