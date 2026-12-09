@@ -246,6 +246,7 @@ func (s *wrapServer) carry(c net.Conn) {
 	if err != nil {
 		return
 	}
+	roomy(wg)
 	defer wg.Close()
 	done := make(chan struct{})
 	go func() {

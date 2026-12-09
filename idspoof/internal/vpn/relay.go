@@ -90,6 +90,7 @@ func relayDatagrams(server string, dial DialFunc) (*udpRelay, error) {
 	if err != nil {
 		return nil, err
 	}
+	roomy(pc)
 	ctx, stop := context.WithCancel(context.Background())
 	go func() {
 		var mu sync.Mutex
@@ -135,6 +136,18 @@ func relayDatagrams(server string, dial DialFunc) (*udpRelay, error) {
 		}
 	}()
 	return &udpRelay{pc, stop}, nil
+}
+
+// roomy gives a local UDP socket buffers for bursts. macOS starts with small
+// ones, and every datagram dropped here makes TCP inside the tunnel wait.
+func roomy(c any) {
+	if u, ok := c.(interface {
+		SetReadBuffer(int) error
+		SetWriteBuffer(int) error
+	}); ok {
+		u.SetReadBuffer(4 << 20)
+		u.SetWriteBuffer(4 << 20)
+	}
 }
 
 // firstPort reads a Hysteria server address, which may list several ports.
