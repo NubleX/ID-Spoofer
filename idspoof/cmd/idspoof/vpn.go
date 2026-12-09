@@ -308,11 +308,19 @@ func runVPNDown(cmd *cobra.Command, args []string) error {
 
 func runVPNStatus(cmd *cobra.Command, args []string) error {
 	st, ok := vpn.Current(cfg.StateDir)
+	others := !ok && vpn.TunnelExists()
 	if !ok {
 		st = vpn.Status{State: vpn.StateDown}
 	}
+	if others {
+		st = vpn.Status{State: vpn.StateUp, Mode: vpn.ModeFull, Error: "started with administrator rights, which the details need too"}
+	}
 	if vpnOpts.json {
 		return json.NewEncoder(os.Stdout).Encode(st)
+	}
+	if others {
+		fmt.Println("A full tunnel started with administrator rights is running.\nSee which one with `sudo idspoof vpn status`.")
+		return nil
 	}
 	if !ok {
 		if vpn.Blocked() {
