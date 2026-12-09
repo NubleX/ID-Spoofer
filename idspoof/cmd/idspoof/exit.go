@@ -238,7 +238,7 @@ func runDeploy(_ *cobra.Command, a []string) error {
 	if err != nil {
 		return err
 	}
-	how := "without root, as " + user
+	how := "without root"
 	if t.Root && t.Systemd {
 		how = "as a locked-down system service"
 	}

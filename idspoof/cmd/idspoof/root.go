@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/boot"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/config"
@@ -32,6 +34,9 @@ and system hardware profile to support penetration testing and security assessme
 		// helper (it runs detached right after spawn and needs only root).
 		if cmd.Name() == "version" || cmd.Name() == "help" || cmd.Name() == "__rewriter" || cmd.Annotations["bare"] != "" {
 			return nil
+		}
+		if runtime.GOOS == "android" && !worksWithoutRoot(cmd) {
+			return errors.New("on Android idspoof offers only `exit` and `vpn` in proxy mode")
 		}
 		rootless := false
 		if err := platform.EnsurePrivileged(); err != nil {

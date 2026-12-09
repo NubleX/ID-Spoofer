@@ -130,7 +130,7 @@ idspoof exit deploy -p 8022 phone \
 idspoof exit remove me@server
 ```
 
-`deploy` copies the program over SSH, starts it and saves a WireGuard profile plus an SSH fallback. It needs no root on the other machine; open its UDP port (51820) in the firewall. A phone on the same Wi-Fi has the same public address as your laptop, so it only helps on another network. The Termux exit is **not tested on a real phone yet**.
+`deploy` copies the program over SSH, starts it and saves a WireGuard profile plus an SSH fallback. It needs no root on the other machine; open its UDP port (51820) in the firewall. A phone on the same Wi-Fi has the same public address as your laptop, so it only helps on another network. Tested with Termux on Android 15; run `deploy` again after the phone restarts.
 
 ### Kill switch
 
