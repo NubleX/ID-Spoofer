@@ -3,6 +3,7 @@ package vpn
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -169,6 +171,54 @@ func (l *i2pLink) DialContext(ctx context.Context, network, address string) (net
 	return l.web.DialContext(ctx, network, address)
 }
 
+// i2pSeeds are the volunteer servers that give a new I2P router its first
+// peers. i2pd asks one and is content with any answer, also an empty one, so
+// it gets one at a time and we move on when that one was no good.
+var i2pSeeds = &seeds{list: []string{
+	"https://reseed-pl.i2pd.xyz/", "https://reseed-fr.i2pd.xyz/", "https://reseed.diva.exchange/", "https://reseed.onion.im/",
+	"https://reseed2.i2p.net/", "https://www2.mk16.de/", "https://reseed.stormycloud.org/", "https://reseed.sahil.world/",
+}, at: rand.IntN(8)}
+
+type seeds struct {
+	mu   sync.Mutex
+	list []string
+	at   int
+}
+
+func (s *seeds) current() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.list[s.at%len(s.list)]
+}
+
+func (s *seeds) next() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.at++
+}
+
+// seedWatch reads the output of i2pd for signs that it has nobody to talk to.
+type seedWatch struct {
+	start time.Time
+	empty int
+	alone int
+	done  bool
+}
+
+func (w *seedWatch) bad(line string, now time.Time) bool {
+	switch {
+	case w.done:
+		return false
+	case strings.Contains(line, "Identity: Buffer length 0"):
+		w.empty++
+	case strings.Contains(line, "no peers available"):
+		w.alone++
+	}
+	// The first minute without peers is normal.
+	w.done = w.empty >= 20 || w.alone >= 60 && now.Sub(w.start) > time.Minute
+	return w.done
+}
+
 // OpenI2P starts i2pd as a client that carries nobody else's traffic.
 func OpenI2P(ctx context.Context, conf I2PConf, e Env) (Link, error) {
 	if conf.Outproxy != "" && !outproxyRe.MatchString(conf.Outproxy) {
@@ -205,7 +255,11 @@ func OpenI2P(ctx context.Context, conf I2PConf, e Env) (Link, error) {
 	if res.socks != nil {
 		// Only its TCP transport can use a proxy.
 		p := "socks://" + res.socks.Addr()
-		fmt.Fprintf(&b, "[ntcp2]\nenabled = true\nproxy = %s\n[ssu2]\nenabled = false\n[reseed]\nproxy = %s\n", p, p)
+		fmt.Fprintf(&b, "[ntcp2]\nenabled = true\nproxy = %s\n[ssu2]\nenabled = false\n", p)
+	}
+	fmt.Fprintf(&b, "[reseed]\nurls = %s\n", i2pSeeds.current())
+	if res.socks != nil {
+		fmt.Fprintf(&b, "proxy = socks://%s\n", res.socks.Addr())
 	}
 	dir, account, done, err := i2pFiles(b.String())
 	if err == nil && dir == "" {
@@ -235,7 +289,14 @@ func OpenI2P(ctx context.Context, conf I2PConf, e Env) (Link, error) {
 			break
 		}
 	}
+	watch := seedWatch{start: time.Now()}
+	kill := make(chan struct{})
 	c, err := startChild(bin, dir, args, childOpts{User: account, Line: func(l string) {
+		if watch.bad(l, time.Now()) {
+			i2pSeeds.next()
+			e.Logf("i2p: the start server gave no usable peers, starting again with another")
+			close(kill)
+		}
 		if Trace {
 			e.Logf("i2pd: %s", l)
 		}
@@ -244,6 +305,13 @@ func OpenI2P(ctx context.Context, conf I2PConf, e Env) (Link, error) {
 		res.Close()
 		return nil, err
 	}
+	go func() {
+		select {
+		case <-kill:
+			c.stop() // the session notices and starts it again
+		case <-c.dead:
+		}
+	}()
 	l, err := openChild(ctx, c, socks, res, false)
 	if err != nil {
 		if strings.Contains(err.Error(), "pid file") {
