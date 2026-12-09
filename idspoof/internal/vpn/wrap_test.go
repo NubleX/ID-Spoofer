@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -54,12 +55,9 @@ func wrapExit(t *testing.T, name string, wrap bool) Profile {
 }
 
 // fetchBig downloads a megabyte through a link.
-func fetchBig(t *testing.T, l Link) { t.Helper(); fetchN(t, l, 1<<16) }
-
-// fetchN downloads n times 16 bytes through a link.
-func fetchN(t *testing.T, l Link, n int) {
+func fetchBig(t *testing.T, l Link) {
 	t.Helper()
-	big := strings.Repeat("0123456789abcdef", n)
+	big := strings.Repeat("0123456789abcdef", 1<<16)
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, big) }))
 	defer web.Close()
 	client := http.Client{Timeout: 90 * time.Second, Transport: &http.Transport{DialContext: l.DialContext}}
@@ -126,6 +124,13 @@ func (l tcpOnly) DialContext(ctx context.Context, network, address string) (net.
 }
 
 func TestChains(t *testing.T) {
+	// Measured on GitHub's macOS runners: without the race detector this
+	// test takes 0.3 s; with it, opening TLS through the first hop takes 4
+	// to 7 s instead of 3 ms, and WireGuard misses its handshake. CI runs
+	// it there without the race detector instead.
+	if raceOn && runtime.GOOS == "darwin" {
+		t.Skip("too slow with the race detector on macOS; run without -race")
+	}
 	first := wrapExit(t, "phone", false)
 	last := wrapExit(t, "server", true)
 	// Through a tunnel loopback is dropped; the test exits send every
@@ -158,8 +163,7 @@ func TestChains(t *testing.T) {
 	if got := l.(interface{ carriedBy() string }).carriedBy(); got != WrapTLS {
 		t.Errorf("carried by %s", got)
 	}
-	// 128 KB: on macOS runners this path managed about 10 KB/s (see TODO).
-	fetchN(t, l, 1<<13)
+	fetchBig(t, l)
 
 	plain, _ := ParseWG(first.Body)
 	if _, err := dialWG(ctx, plain, e); err == nil || !strings.Contains(err.Error(), "TCP only") {
