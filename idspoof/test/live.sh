@@ -30,7 +30,7 @@ nft "add chain ip $NS post { type nat hook postrouting priority 100; }"
 nft add rule ip $NS post ip saddr 10.99.0.0/24 masquerade
 iptables -I FORWARD -i live0 -j ACCEPT 2>/dev/null || true
 iptables -I FORWARD -o live0 -j ACCEPT 2>/dev/null || true
-in_ns curl -sS --max-time 20 -o /dev/null https://check.torproject.org/ || { echo "no internet in the namespace"; exit 1; }
+in_ns curl -sS --max-time 20 --retry 5 --retry-all-errors -o /dev/null https://check.torproject.org/ || { echo "no internet in the namespace"; exit 1; }
 
 istor() { curl_out="$(in_ns curl -sS --max-time 60 --retry 4 --retry-all-errors "$@" https://check.torproject.org/api/ip)"; echo "$curl_out"; grep -q '"IsTor":true' <<<"$curl_out"; }
 # curl and Go refuse .onion names before asking DNS; ordinary programs do not.
@@ -46,7 +46,11 @@ vpn up tor --with i2p --mode full || { log; exit 1; }
 istor || { log; exit 1; }
 ok=; for _ in 1 2 3 4; do page http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/ && ok=1 && break; done
 [[ -n "$ok" ]] || { echo "the .onion site did not load"; log; exit 1; }
-ok=; for _ in $(seq 24); do page http://i2p-projekt.i2p/ 2>/dev/null && ok=1 && break; sleep 15; done
-[[ -n "$ok" ]] || { echo "the .i2p site did not load"; log; exit 1; }
+# Volunteers run these sites; any one of them shows that I2P works.
+ok=; for _ in $(seq 9); do
+	for site in i2p-projekt.i2p reg.i2p stats.i2p; do page "http://$site/" 2>"$W/why" && ok=1 && break 2; echo "$site: $(tail -1 "$W/why")"; done
+	sleep 10
+done
+[[ -n "$ok" ]] || { echo "no .i2p site loaded"; log; exit 1; }
 vpn down
 echo "all good"
