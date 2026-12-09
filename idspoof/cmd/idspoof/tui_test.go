@@ -205,3 +205,37 @@ func TestMovementWorksWithShift(t *testing.T) {
 		t.Error("capitals cannot be typed into a form")
 	}
 }
+
+func TestThroughAndWrapReachTheStart(t *testing.T) {
+	m := testTUI(t)
+	m.tunnel.profiles = []profile.Profile{{Name: "phone", Tunnel: "wireguard", ConfigPath: "/x/phone.conf"}, {Name: "server", Tunnel: "wireguard", ConfigPath: "/x/server.conf"}}
+	m.tunnel.picked = map[string]string{"wireguard": "server"}
+	m.activeTab = tabTunnel
+	for i, it := range m.tunnel.items {
+		if it.opKey == "tunnel-wireguard" {
+			m.tunnel.cursor = i
+		}
+	}
+	m, _ = press(t, m, "v")
+	if m.tunnel.via != "tor" {
+		t.Fatalf("v: %q", m.tunnel.via)
+	}
+	m, _ = press(t, m, "v", "c", "c")
+	if m.tunnel.via != "phone" || wrapChoices[m.tunnel.wrap] != "quic" {
+		t.Fatalf("via %q, wrap %q", m.tunnel.via, wrapChoices[m.tunnel.wrap])
+	}
+	if v := m.tunnel.View(110); !strings.Contains(v, "through: phone") || !strings.Contains(v, "inside QUIC") {
+		t.Errorf("not shown:\n%s", v)
+	}
+	opts, _, _ := m.withTunnel(spoofer.Options{}, "wireguard")
+	if len(opts.TunnelThrough) != 1 || opts.TunnelThrough[0].Config != "/x/phone.conf" || opts.TunnelWrap != "quic" {
+		t.Errorf("%+v", opts)
+	}
+	if a := strings.Join(m.tunnel.upArgs("server"), " "); !strings.Contains(a, "--through phone --wrap quic") {
+		t.Errorf("%s", a)
+	}
+	m, _ = press(t, m, "v")
+	if m.tunnel.via != "" {
+		t.Errorf("the server itself is offered: %q", m.tunnel.via)
+	}
+}

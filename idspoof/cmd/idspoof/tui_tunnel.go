@@ -78,6 +78,8 @@ type tunnelModel struct {
 	mode     string            // routing mode for new profiles and profile-less tunnels
 	kill     bool              // kill switch for the next start
 	side     int               // index into sideChoices
+	via      string            // profile the next start runs through, or ""
+	wrap     int               // index into wrapChoices
 	note     string
 	noteOK   bool
 	delArm   string // profile name armed for deletion (press d again)
@@ -284,6 +286,10 @@ func (m tunnelModel) Update(msg tea.Msg) (tunnelModel, tea.Cmd) {
 		}
 	case "w":
 		m.side = (m.side + 1) % len(sideChoices)
+	case "v":
+		m.via = m.nextVia(proto)
+	case "c":
+		m.wrap = (m.wrap + 1) % len(wrapChoices)
 	case "f":
 		if len(m.profiles) == 0 {
 			m.say(false, "no saved profile yet: press n, p or e first")
@@ -441,7 +447,14 @@ func (m tunnelModel) profilePanel() string {
 		}
 		b.WriteString(fmt.Sprintf("  kill switch: %s   next to it: %s\n", sChecked.Render(kill), sChecked.Render(side)))
 	}
-	b.WriteString(sTableDim.Render("  [n]ew  [p]aste  [g]enerate keys  [d]elete  [t]est  [m]ode  [s] kill switch  [w] .onion/.i2p") + "\n")
+	if proto != "" {
+		via := "nothing, straight out"
+		if m.via != "" {
+			via = m.via
+		}
+		b.WriteString(fmt.Sprintf("  through: %s   WireGuard as: %s\n", sChecked.Render(via), sChecked.Render(wrapNames[m.wrap])))
+	}
+	b.WriteString(sTableDim.Render("  [n]ew  [p]aste  [g]enerate keys  [d]elete  [t]est  [m]ode  [s] kill switch  [w] .onion/.i2p  [v] through  [c] WireGuard as") + "\n")
 	b.WriteString(sTableDim.Render("  [u]p  [f] up with failover over all profiles  [x] stop  [e]xits: your own machines") + "\n")
 	return b.String()
 }

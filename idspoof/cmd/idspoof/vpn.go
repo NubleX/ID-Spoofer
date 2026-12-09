@@ -60,15 +60,17 @@ The default is full as root and proxy otherwise.`,
 }
 
 var vpnOpts struct {
-	mode   string
-	listen string
-	name   string
-	dns    string
-	shape  string
-	with   []string
-	kill   bool
-	yes    bool
-	json   bool
+	mode    string
+	listen  string
+	name    string
+	dns     string
+	shape   string
+	with    []string
+	through []string
+	wrap    string
+	kill    bool
+	yes     bool
+	json    bool
 }
 
 func init() {
@@ -78,6 +80,8 @@ func init() {
 	up.Flags().StringVar(&vpnOpts.dns, "dns", "", "DNS in full mode: an https:// address or an IP (default "+vpn.DefaultDNS+")")
 	up.Flags().StringVar(&vpnOpts.shape, "persona", "", "Look like this system to the far side (full mode with WireGuard; default: the active persona)")
 	up.Flags().StringSliceVar(&vpnOpts.with, "with", nil, "Also run tor and/or i2p, for .onion and .i2p sites")
+	up.Flags().StringSliceVar(&vpnOpts.through, "through", nil, "Run the connection inside these, first one first: a phone, Tor, SSH. The last server then sees their address, and a WireGuard server still gets your persona")
+	up.Flags().StringVar(&vpnOpts.wrap, "wrap", "", "Carry WireGuard as udp, quic or tls (default: what works; quic and tls need an exit of this version)")
 	up.Flags().BoolVar(&vpnOpts.kill, "kill-switch", false, "Block everything that does not use the connection (full mode)")
 	up.Flags().BoolVar(&vpnOpts.yes, "yes", false, "Keep the kill switch without asking")
 	down := &cobra.Command{Use: "down", Short: "Disconnect", Args: cobra.NoArgs, RunE: runVPNDown, SilenceUsage: true}
@@ -197,13 +201,31 @@ func runVPNUp(cmd *cobra.Command, args []string) error {
 	if shape == "" && mode == vpn.ModeFull {
 		shape, _ = stateM.Get("PERSONA_TYPE")
 	}
+	var through []vpn.Profile
+	if len(vpnOpts.through) > 0 {
+		if through, _, err = pickProfiles(store, vpnOpts.through); err != nil {
+			return err
+		}
+		for _, h := range through {
+			for _, p := range profs {
+				if h.Name == p.Name {
+					return fmt.Errorf("%s cannot run through itself", p.Name)
+				}
+			}
+		}
+	}
+	switch vpnOpts.wrap {
+	case "", vpn.WrapUDP, vpn.WrapQUIC, vpn.WrapTLS:
+	default:
+		return fmt.Errorf("--wrap takes udp, quic or tls, not %q", vpnOpts.wrap)
+	}
 	if vpnOpts.kill && !vpnOpts.yes && !interactive() {
 		return errors.New("the kill switch needs someone to confirm it; add --yes to keep it without asking")
 	}
 	if !cfg.Quiet {
 		fmt.Printf("Connecting (%s mode)...\n", mode)
 	}
-	st, err := vpn.Start(cfg.StateDir, vpn.Job{Profiles: profs, Mode: mode, Listen: vpnOpts.listen, DNS: vpnOpts.dns, With: vpnOpts.with, Persona: shape, Kill: vpnOpts.kill, Confirmed: vpnOpts.yes})
+	st, err := vpn.Start(cfg.StateDir, vpn.Job{Profiles: profs, Mode: mode, Listen: vpnOpts.listen, DNS: vpnOpts.dns, With: vpnOpts.with, Through: through, Wrap: vpnOpts.wrap, Persona: shape, Kill: vpnOpts.kill, Confirmed: vpnOpts.yes})
 	if err != nil {
 		return err
 	}
@@ -269,6 +291,12 @@ func printVPN(st vpn.Status) {
 		if st.State != vpn.StateUp {
 			fmt.Println("  until it is back nothing gets out; `idspoof vpn down` returns to the direct connection")
 		}
+	}
+	if len(st.Through) > 0 {
+		fmt.Printf("  through %s: the server sees that address, not yours\n", strings.Join(st.Through, ", then "))
+	}
+	if st.Wrap != "" {
+		fmt.Printf("  WireGuard travels inside %s\n", strings.ToUpper(st.Wrap))
 	}
 	if st.Persona != "" && st.Tunnel == "wireguard" {
 		fmt.Printf("  packets look like %s; websites see that only if the exit passes them on unchanged\n", st.Persona)

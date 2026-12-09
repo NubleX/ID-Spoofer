@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -51,7 +52,24 @@ func (t *vpnTunnel) Start(mode Mode, cfg map[string]string) error {
 	if err := vpn.Check(p.Tunnel, p.Body); err != nil {
 		return err
 	}
-	job := vpn.Job{Profiles: []vpn.Profile{p}, Mode: vpn.ModeFull}
+	job := vpn.Job{Profiles: []vpn.Profile{p}, Mode: vpn.ModeFull, Wrap: cfg["wrap"]}
+	if raw := cfg["through"]; raw != "" {
+		var hops []Hop
+		if err := json.Unmarshal([]byte(raw), &hops); err != nil {
+			return err
+		}
+		for _, h := range hops {
+			hp := vpn.Profile{Name: h.Name, Tunnel: h.Tunnel}
+			if h.Config != "" {
+				b, err := os.ReadFile(h.Config)
+				if err != nil {
+					return err
+				}
+				hp.Body = string(b)
+			}
+			job.Through = append(job.Through, hp)
+		}
+	}
 	if mode == ModeSocks {
 		job.Mode = vpn.ModeProxy
 	} else {
@@ -78,6 +96,13 @@ func (t *vpnTunnel) Status() Status {
 	return Status{Protocol: t.proto}
 }
 
+// Hop is a connection that a tunnel runs inside.
+type Hop struct {
+	Name   string `json:"name"`
+	Tunnel string `json:"tunnel"`
+	Config string `json:"config,omitempty"` // path; tor needs none
+}
+
 // Session is the running VPN session, whatever type it uses at the moment:
 // with several profiles it changes when one fails.
 func Session() Status {
@@ -95,6 +120,12 @@ func Session() Status {
 	}
 	if len(st.With) > 0 {
 		s.Details += ", next to it " + strings.Join(st.With, " and ")
+	}
+	if len(st.Through) > 0 {
+		s.Details += ", through " + strings.Join(st.Through, " and ")
+	}
+	if st.Wrap != "" {
+		s.Details += ", inside " + strings.ToUpper(st.Wrap)
 	}
 	return s
 }

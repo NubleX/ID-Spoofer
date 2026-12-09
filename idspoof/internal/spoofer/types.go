@@ -1,6 +1,9 @@
 package spoofer
 
-import "github.com/NubleX/ID-Spoofer/idspoof/internal/netident"
+import (
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/netident"
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/tunnel"
+)
 
 // Operation names for the result set.
 const (
@@ -34,8 +37,11 @@ type Options struct {
 	// TunnelTrial leaves the kill switch on trial until vpn.Confirm.
 	TunnelTrial bool
 	TunnelWith  []string // tor or i2p next to the tunnel, for .onion and .i2p
-	DryRun      bool
-	Quiet       bool
+	// TunnelThrough are connections the tunnel runs inside, first one first.
+	TunnelThrough []tunnel.Hop
+	TunnelWrap    string // how WireGuard is carried: udp, quic, tls or "" for any
+	DryRun        bool
+	Quiet         bool
 	// SkipTunnel makes Restore leave a running tunnel alone (scoped restore).
 	SkipTunnel bool
 	NoDaemon   bool // netident: don't start the rewriter daemon; an external manager owns the queue

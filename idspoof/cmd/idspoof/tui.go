@@ -435,6 +435,7 @@ func (m mainModel) withTunnel(opts spoofer.Options, proto string) (spoofer.Optio
 	}
 	opts.Tunnel = proto
 	opts.TunnelMode = m.tunnel.modeFor(proto)
+	opts.TunnelThrough, opts.TunnelWrap = m.tunnel.hops(), wrapChoices[m.tunnel.wrap]
 	if prof != nil {
 		opts.TunnelCfg = prof.ConfigPath
 	}

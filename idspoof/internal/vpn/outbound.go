@@ -27,6 +27,9 @@ type Outbound struct {
 	names *nameCache
 	// uplink names the network card in use, where Control depends on it.
 	uplink func() string
+	// through carries every connection inside another link: a chain.
+	through    DialFunc
+	throughUDP bool // whether that link carries UDP
 }
 
 type nameCache struct {
@@ -37,7 +40,7 @@ type nameCache struct {
 func newNameCache() *nameCache { return &nameCache{m: map[string][]netip.Addr{}} }
 
 // Bypasses reports whether connections avoid a tunnel.
-func (o Outbound) Bypasses() bool { return o.Control != nil }
+func (o Outbound) Bypasses() bool { return o.Control != nil || o.through != nil }
 
 func (o Outbound) lookup(ctx context.Context, host string) ([]netip.Addr, error) {
 	if a, err := netip.ParseAddr(host); err == nil {
@@ -94,6 +97,9 @@ func (o Outbound) lookup(ctx context.Context, host string) ([]netip.Addr, error)
 
 // Dial opens a connection to a server outside the tunnel.
 func (o Outbound) Dial(ctx context.Context, network, address string) (net.Conn, error) {
+	if o.through != nil {
+		return o.through(ctx, network, address) // the name is resolved on the far side
+	}
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err

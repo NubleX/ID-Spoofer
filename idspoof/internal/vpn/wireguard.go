@@ -2,11 +2,15 @@ package vpn
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.zx2c4.com/wireguard/device"
@@ -25,6 +29,8 @@ type wgLink struct {
 	net       *netstack.Net
 	share     *shared // full mode: the system uses the tunnel too
 	endpoints []netip.AddrPort
+	stop      []io.Closer // relays
+	wrap      string
 }
 
 func wgLogger(logf Logf) *device.Logger {
@@ -63,7 +69,147 @@ func DialWG(ctx context.Context, c *WGConf, out Outbound, logf Logf) (Link, erro
 	return dialWG(ctx, c, Env{Out: out, Logf: logf})
 }
 
+// carried remembers per server how WireGuard got through last time.
+var carried sync.Map
+
+// wraps lists how WireGuard may reach its servers, best first.
+func (c *WGConf) wraps(e Env) ([]string, error) {
+	offered := len(c.Peers) > 0
+	for _, p := range c.Peers {
+		offered = offered && p.Wrap != nil
+	}
+	tcpOnly := e.Out.through != nil && !e.Out.throughUDP
+	switch {
+	case e.Wrap == WrapUDP || e.Wrap == "" && !offered:
+		if tcpOnly {
+			return nil, errors.New("the connection before it carries TCP only, and this WireGuard server takes UDP only; an exit of this version also takes it inside TLS")
+		}
+		return []string{WrapUDP}, nil
+	case e.Wrap != "":
+		if !offered {
+			return nil, fmt.Errorf("this WireGuard server does not take it inside %s: only an exit of ID-Spoofer 2.0.9 or later does", e.Wrap)
+		}
+		if e.Wrap == WrapQUIC && tcpOnly {
+			return nil, errors.New("QUIC needs UDP, and the connection before it carries TCP only")
+		}
+		return []string{e.Wrap}, nil
+	case tcpOnly:
+		return []string{WrapTLS}, nil
+	}
+	all := []string{WrapUDP, WrapQUIC, WrapTLS}
+	if last, ok := carried.Load(c.Peers[0].Endpoint); ok {
+		for i, w := range all {
+			if w == last {
+				all = append([]string{w}, append(all[:i:i], all[i+1:]...)...)
+			}
+		}
+	}
+	return all, nil
+}
+
 func dialWG(ctx context.Context, c *WGConf, e Env) (Link, error) {
+	wraps, err := c.wraps(e)
+	if err != nil {
+		return nil, err
+	}
+	var errs []error
+	for i, w := range wraps {
+		try := ctx
+		cancel := func() {}
+		if i < len(wraps)-1 {
+			try, cancel = context.WithTimeout(ctx, 9*time.Second)
+		}
+		l, err := dialWGOnce(try, c, e, w)
+		cancel()
+		if err == nil {
+			carried.Store(c.Peers[0].Endpoint, w)
+			if w != WrapUDP {
+				e.Logf("WireGuard inside %s", strings.ToUpper(w))
+			}
+			return l, nil
+		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		errs = append(errs, fmt.Errorf("%s: %w", w, err))
+	}
+	if len(errs) == 1 {
+		return nil, errors.Unwrap(errs[0])
+	}
+	return nil, errors.Join(errs...)
+}
+
+// relayed points the engine at a local relay per server, which carries its
+// datagrams through another link or wrapped in QUIC or TLS.
+func relayed(c *WGConf, out Outbound, w string) (*WGConf, []io.Closer, func() error, error) {
+	cp := *c
+	cp.Peers = append([]WGPeer(nil), c.Peers...)
+	var stop []io.Closer
+	var last atomic.Pointer[error]
+	for i, p := range cp.Peers {
+		if p.Endpoint == "" {
+			continue
+		}
+		host, _, _ := net.SplitHostPort(p.Endpoint)
+		ep, wrap := p.Endpoint, p.Wrap
+		dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+			ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+			defer cancel()
+			var nc net.Conn
+			var err error
+			switch w {
+			case WrapQUIC:
+				nc, err = dialWrapQUIC(ctx, host, *wrap, out)
+			case WrapTLS:
+				nc, err = dialWrapTLS(ctx, host, *wrap, out)
+			default:
+				nc, err = out.Dial(ctx, "udp", ep)
+			}
+			if err != nil {
+				last.Store(&err)
+			}
+			return nc, err
+		}
+		r, err := relayDatagrams(ep, dial)
+		if err != nil {
+			for _, s := range stop {
+				s.Close()
+			}
+			return nil, nil, nil, err
+		}
+		stop = append(stop, r)
+		cp.Peers[i].Endpoint = r.addr()
+	}
+	why := func() error {
+		if e := last.Load(); e != nil {
+			return *e
+		}
+		return nil
+	}
+	return &cp, stop, why, nil
+}
+
+func dialWGOnce(ctx context.Context, c *WGConf, e Env, w string) (Link, error) {
+	out := e.Out
+	var stop []io.Closer
+	why := func() error { return nil }
+	if w != WrapUDP || out.through != nil {
+		var err error
+		if c, stop, why, err = relayed(c, out, w); err != nil {
+			return nil, err
+		}
+		out = Outbound{} // the relays are on this machine
+		if e.Out.through != nil {
+			cp := *c
+			cp.MTU = min(cp.MTU, 1280) // room for the outer connection
+			c = &cp
+		}
+	}
+	closeAll := func() {
+		for _, s := range stop {
+			s.Close()
+		}
+	}
 	dns := c.DNS
 	if len(dns) == 0 {
 		dns = fallbackDNS
@@ -74,6 +220,7 @@ func dialWG(ctx context.Context, c *WGConf, e Env) (Link, error) {
 	}
 	t, n, err := netstack.CreateNetTUN(local, dns, c.MTU)
 	if err != nil {
+		closeAll()
 		return nil, fmt.Errorf("creating the network stack: %w", err)
 	}
 	var share *shared
@@ -81,11 +228,15 @@ func dialWG(ctx context.Context, c *WGConf, e Env) (Link, error) {
 		share = newShared(t, c.Addresses, c.MTU, e.persona)
 		t = share
 	}
-	l, err := startWG(ctx, c, t, e.Out, e.Logf)
+	l, err := startWG(ctx, c, t, out, e.Logf)
 	if err != nil {
+		closeAll()
+		if r := why(); r != nil {
+			return nil, r
+		}
 		return nil, err
 	}
-	l.net, l.share = n, share
+	l.net, l.share, l.stop, l.wrap = n, share, stop, w
 	return l, nil
 }
 
@@ -149,5 +300,11 @@ func (l *wgLink) Healthy() error {
 
 func (l *wgLink) Close() error {
 	l.dev.Close()
+	for _, s := range l.stop {
+		s.Close()
+	}
 	return nil
 }
+
+// carriedBy says how WireGuard reaches its server.
+func (l *wgLink) carriedBy() string { return l.wrap }

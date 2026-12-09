@@ -161,6 +161,9 @@ func runExit(*cobra.Command, []string) error {
 			return err
 		}
 		logf("listening on UDP port %d for %d clients", e.Port, len(ec.Peers))
+		if ec.WrapPort != 0 {
+			logf("also inside QUIC and TLS on UDP and TCP port %d", ec.WrapPort)
+		}
 		// A changed client list restarts the engine; clients reconnect alone.
 		for ctx.Err() == nil && stamp().Equal(seen) {
 			select {

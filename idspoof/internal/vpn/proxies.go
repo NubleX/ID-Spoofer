@@ -56,6 +56,9 @@ func OpenProxy(ctx context.Context, raw string, out Outbound) (Link, error) {
 	default:
 		return nil, fmt.Errorf("proxy type %q is not supported: use socks5, http or ss", u.Scheme)
 	}
+	if out.through != nil {
+		l.udp = false // its UDP needs a socket of this machine
+	}
 	c, err := l.connect(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("the proxy %s does not answer: %w", u.Host, err)

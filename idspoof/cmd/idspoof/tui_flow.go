@@ -241,6 +241,12 @@ func buildPreview(opts spoofer.Options, prof *profile.Profile, warnings []string
 		if opts.TunnelKill {
 			l = append(l, "  ! kill switch: if the tunnel fails, nothing gets out except to the local network")
 		}
+		if len(opts.TunnelThrough) > 0 {
+			l = append(l, "  through: "+opts.TunnelThrough[0].Name)
+		}
+		if opts.TunnelWrap != "" {
+			l = append(l, "  WireGuard as: "+opts.TunnelWrap)
+		}
 		if len(opts.TunnelWith) > 0 {
 			l = append(l, "  next to it: "+strings.Join(opts.TunnelWith, " and "))
 		}

@@ -29,6 +29,11 @@ type Job struct {
 	DNS string `json:"dns,omitempty"`
 	// With runs tor or i2p next to the connection, for .onion or .i2p names.
 	With []string `json:"with,omitempty"`
+	// Through are connections opened first, in order; every profile runs
+	// inside the last of them.
+	Through []Profile `json:"through,omitempty"`
+	// Wrap forces how WireGuard is carried: udp, quic or tls.
+	Wrap string `json:"wrap,omitempty"`
 	// Persona shapes the packets of a WireGuard connection in full mode.
 	Persona string `json:"persona,omitempty"`
 	// Kill switches the kill switch on in full mode. Confirmed skips its trial.
@@ -56,6 +61,8 @@ type Status struct {
 	Persona string    `json:"persona,omitempty"`
 	Kill    string    `json:"kill,omitempty"`
 	With    []string  `json:"with,omitempty"`
+	Through []string  `json:"through,omitempty"`
+	Wrap    string    `json:"wrap,omitempty"` // how WireGuard is carried, when not plain
 	Error   string    `json:"error,omitempty"`
 	PID     int       `json:"pid,omitempty"`
 }
@@ -158,6 +165,13 @@ func NewRunner(job Job, env Env) (*Runner, error) {
 			r.st.DNS = DefaultDNS
 		}
 	}
+	r.env.Wrap = job.Wrap
+	if len(job.Through) > 0 {
+		r.open = func(ctx context.Context, p Profile, e Env) (Link, error) { return openChain(ctx, job.Through, p, e) }
+		for _, h := range job.Through {
+			r.st.Through = append(r.st.Through, h.Name)
+		}
+	}
 	nets := map[string]bool{}
 	for _, p := range job.Profiles {
 		if n := overlayOf(p.Tunnel); n != "" {
@@ -252,6 +266,9 @@ func (r *Runner) packets() *shared {
 // mtu fits every WireGuard profile of this session: the device keeps its size
 // when the connection changes.
 func (r *Runner) mtu() int {
+	if len(r.job.Through) > 0 {
+		return 1280 // room for the packets of the outer connections
+	}
 	m := tunMTU
 	for _, p := range r.job.Profiles {
 		if p.Tunnel == "wireguard" {
@@ -343,6 +360,10 @@ func (r *Runner) Run(ctx context.Context, ready func(error)) error {
 		r.mu.Lock()
 		r.link, r.stall = link, stall{}
 		r.st.State, r.st.Since, r.st.Error = StateUp, time.Now(), ""
+		r.st.Wrap = ""
+		if c, ok := link.(interface{ carriedBy() string }); ok && c.carriedBy() != WrapUDP {
+			r.st.Wrap = c.carriedBy()
+		}
 		r.mu.Unlock()
 		r.env.Logf("connected: %s", r.job.Profiles[n].Name)
 		if dns != nil {

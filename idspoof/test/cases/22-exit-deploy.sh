@@ -22,9 +22,16 @@ eq "through the SSH fallback" "$(cl netprobe get http://203.0.113.80/ 127.0.0.1:
 cl idspoof --state-dir "$STATE" vpn down
 if cl ssh -o BatchMode=yes -o IdentitiesOnly=yes -i "$STATE/keys/srv-ssh" root@203.0.113.10 id 2>/dev/null | grep uid; then fail "the fallback key opens a shell"; fi
 
-# UDP blocked: up with both profiles must fall back to SSH by itself.
+# UDP blocked: WireGuard goes inside TLS by itself.
 in_ns rt nft add table ip blk; in_ns rt nft 'add chain ip blk f { type filter hook forward priority 0; }'
 in_ns rt nft add rule ip blk f meta l4proto udp drop
+cl idspoof --state-dir "$STATE" vpn up srv srv-ssh --mode proxy || fail "UDP blocked: $(cat "$STATE/vpn.log")"
+st="$(cl idspoof --state-dir "$STATE" vpn status --json)"
+[[ "$st" == *'"profile":"srv"'* && "$st" == *'"wrap":"tls"'* ]] || fail "not inside TLS: $st"
+eq "inside TLS" "$(cl netprobe get http://203.0.113.80/ 127.0.0.1:11080)" 203.0.113.10
+cl idspoof --state-dir "$STATE" vpn down
+# Its port blocked too: up with both profiles must fall back to SSH by itself.
+in_ns rt nft add rule ip blk f tcp dport 51821 drop
 cl idspoof --state-dir "$STATE" vpn up srv srv-ssh --mode proxy || fail "no failover: $(cat "$STATE/vpn.log")"
 cl idspoof --state-dir "$STATE" vpn status | has srv-ssh || fail "$(cl idspoof --state-dir "$STATE" vpn status)"
 eq "after failover" "$(cl netprobe get http://203.0.113.80/ 127.0.0.1:11080)" 203.0.113.10

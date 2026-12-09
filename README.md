@@ -160,9 +160,22 @@ Three things identify you separately: your address, the shape of your packets (T
 | WireGuard server or provider | the server's | your persona, if the server passes packets on unchanged, as ordinary ones do | `idspoof browser` |
 | Own Linux server, `exit deploy --kernel` | the server's | your persona | `idspoof browser` |
 | Own machine or phone without root | that machine's; on your own network that is the same as yours | that machine's | `idspoof browser` |
+| A WireGuard server `--through` a phone, Tor or SSH | the server's; it sees the phone's or Tor's address, not yours | your persona | `idspoof browser` |
 | Tor, I2P, SSH, SOCKS5, HTTP, Shadowsocks, Hysteria | the exit's | the exit's | `idspoof browser`, or `--uniform` |
 
 For a new address and a persona at once, use a WireGuard server or `exit deploy --kernel`. A persona applied or restored while connected reaches the running tunnel.
+
+### Chains and wrapped WireGuard
+
+```bash
+idspoof vpn up server --through phone     # the server sees the phone's address
+idspoof vpn up server --through tor       # WireGuard inside TLS, through Tor
+idspoof vpn up server --wrap quic         # hide WireGuard where it is blocked
+```
+
+`--through` opens one connection inside another. The phone, Tor or SSH only carries the sealed WireGuard connection, and the server at the end unpacks it, so your persona reaches websites even when the first hop is a phone without root.
+
+An exit of this version also takes WireGuard inside QUIC (UDP) and inside TLS (TCP), on the port after its own: 51821 next to 51820. Open both on the server's firewall. The client tries plain WireGuard, then QUIC, then TLS, and remembers what worked; through a TCP-only connection such as Tor it uses TLS. The wrapping only hides and carries; WireGuard still does the encryption, and the client accepts only the exit's own key. Client configs of older exits lack the `# idspoof-wrap` line: deploy again to get it. Other WireGuard programs skip that line. In the TUI: `v` chooses what the connection runs through, `c` how WireGuard travels.
 
 ### Browser
 
@@ -176,7 +189,7 @@ idspoof browser --uniform            # Mullvad Browser or Tor Browser
 
 `browser` opens Firefox with a new profile that is deleted when you close it. User agent, platform, graphics name and fonts match the persona, and the canvas changes every time. Your own profile is not touched, and the browser never runs as root. In the TUI it is `O`.
 
-Limits: your other browsers still say what they are. Only windows, macos and linux are possible, because a desktop cannot pass for a phone. Fonts the persona has and you lack stay missing, emoji and Asian text may look different, and screen size, number of processor cores and the TLS handshake are Firefox's and yours. A website that looks closely can notice that something is pretended. `--uniform` takes the other way: a browser in which all users look the same.
+Limits: only Firefox, and your other browsers still say what they are. Only windows, macos and linux are possible, because a desktop cannot pass for a phone. Fonts the persona has and you lack stay missing, emoji and Asian text may look different, and screen size, number of processor cores and the TLS handshake are Firefox's and yours. A website that looks closely can notice that something is pretended. `--uniform` takes the other way: a browser in which all users look the same.
 
 ## What works where
 

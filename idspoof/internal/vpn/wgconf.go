@@ -31,6 +31,7 @@ type WGPeer struct {
 	Endpoint     string // host:port as written
 	AllowedIPs   []netip.Prefix
 	Keepalive    int
+	Wrap         *Wrap // set when the server also takes wrapped WireGuard
 }
 
 const defaultMTU = 1420
@@ -74,6 +75,14 @@ func ParseWG(body string) (*WGConf, error) {
 	ignored := map[string]bool{}
 	for n, raw := range strings.Split(body, "\n") {
 		line := raw
+		if strings.HasPrefix(strings.TrimSpace(line), wrapComment) && peer != nil {
+			w, err := parseWrap(line)
+			if err != nil {
+				return nil, fmt.Errorf("line %d: %w", n+1, err)
+			}
+			peer.Wrap = w
+			continue
+		}
 		if i := strings.IndexByte(line, '#'); i >= 0 {
 			line = line[:i]
 		}

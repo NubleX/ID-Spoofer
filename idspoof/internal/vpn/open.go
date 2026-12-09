@@ -24,6 +24,9 @@ type Env struct {
 	Logf Logf
 	// Packets lets a WireGuard link carry the system's packets as they are.
 	Packets bool
+	// Wrap forces how WireGuard is carried: udp, quic or tls. Empty tries
+	// them in that order where the server offers them.
+	Wrap    string
 	persona rewriter
 }
 
@@ -163,6 +166,20 @@ func (s *stacked) Healthy() error {
 		return err
 	}
 	return s.Link.Healthy()
+}
+
+func (s *stacked) packets() *shared {
+	if p, ok := s.Link.(interface{ packets() *shared }); ok {
+		return p.packets()
+	}
+	return nil
+}
+
+func (s *stacked) carriedBy() string {
+	if c, ok := s.Link.(interface{ carriedBy() string }); ok {
+		return c.carriedBy()
+	}
+	return ""
 }
 
 func (s *stacked) Close() error {

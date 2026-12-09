@@ -41,6 +41,21 @@ type Conf struct {
 	Peers    []Peer `yaml:"peers"`
 	// Kernel: see vpn.ExitConf.
 	Kernel bool `yaml:"kernel,omitempty"`
+	// WrapPort takes WireGuard inside QUIC and TLS. 0 means Port+1, -1 off.
+	WrapPort int `yaml:"wrap_port,omitempty"`
+}
+
+// wrapPort is the port of wrapped WireGuard, or 0.
+func (c *Conf) wrapPort() int {
+	switch {
+	case c.WrapPort < 0:
+		return 0
+	case c.WrapPort > 0:
+		return c.WrapPort
+	case c.Port < 65535:
+		return c.Port + 1
+	}
+	return 0
 }
 
 var (
@@ -172,13 +187,21 @@ func (c *Conf) ClientConfig(p Peer, private string) (string, error) {
 	if private == "" {
 		private = "PUT-THE-PRIVATE-KEY-HERE"
 	}
-	return fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s/32\nDNS = 9.9.9.9, 149.112.112.112\n\n[Peer]\nPublicKey = %s\nEndpoint = %s\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25\n",
-		private, p.Address, pub, c.Endpoint), nil
+	wrap := ""
+	if port := c.wrapPort(); port != 0 {
+		ec, err := c.Engine()
+		if err != nil {
+			return "", err
+		}
+		wrap = "# Also inside QUIC and TLS, for ID-Spoofer; other programs skip this line.\n" + vpn.WrapFor(ec.PrivateKey, port).String() + "\n"
+	}
+	return fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s/32\nDNS = 9.9.9.9, 149.112.112.112\n\n[Peer]\nPublicKey = %s\nEndpoint = %s\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25\n%s",
+		private, p.Address, pub, c.Endpoint, wrap), nil
 }
 
 // Engine translates the file for the vpn package.
 func (c *Conf) Engine() (vpn.ExitConf, error) {
-	out := vpn.ExitConf{Port: c.Port, Kernel: c.Kernel}
+	out := vpn.ExitConf{Port: c.Port, Kernel: c.Kernel, WrapPort: c.wrapPort()}
 	key := func(s string) (k [32]byte, err error) {
 		b, err := base64.StdEncoding.DecodeString(s)
 		if err != nil || len(b) != 32 {

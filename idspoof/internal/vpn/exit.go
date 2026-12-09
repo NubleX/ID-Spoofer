@@ -33,6 +33,8 @@ type ExitConf struct {
 	// Kernel forwards the clients' packets instead of opening connections for
 	// them. It needs root on Linux. A persona then reaches the destination.
 	Kernel bool
+	// WrapPort takes WireGuard inside QUIC (UDP) and TLS (TCP); 0 is off.
+	WrapPort int
 
 	dial DialFunc // tests only
 }
@@ -42,6 +44,7 @@ type Exit struct {
 	dev   *device.Device
 	flows *flows
 	fwd   *forwarder
+	wrap  *wrapServer
 	Port  int
 }
 
@@ -102,6 +105,9 @@ func RunExit(c ExitConf, out Outbound, logf Logf) (*Exit, error) {
 		e.Close()
 		return nil, fmt.Errorf("listening on UDP port %d: %w", c.Port, err)
 	}
+	if c.WrapPort != 0 {
+		e.wrap = serveWrap(c.PrivateKey, c.WrapPort, c.Port, logf)
+	}
 	return e, nil
 }
 
@@ -110,6 +116,7 @@ func (e *Exit) Done() <-chan struct{} { return e.dev.Wait() }
 
 // Close stops the exit and every connection through it.
 func (e *Exit) Close() error {
+	e.wrap.Close()
 	e.fwd.Close()
 	e.flows.stop()
 	e.dev.Close()

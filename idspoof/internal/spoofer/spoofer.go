@@ -2,10 +2,11 @@
 package spoofer
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
-	"strings"
 	"strconv"
+	"strings"
 
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/hostname"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/logging"
@@ -411,6 +412,14 @@ func (o *Orchestrator) applyTunnel(opts Options) Result {
 		}
 	}
 	cfg["with"] = strings.Join(opts.TunnelWith, ",")
+	cfg["wrap"] = opts.TunnelWrap
+	if len(opts.TunnelThrough) > 0 {
+		b, err := json.Marshal(opts.TunnelThrough)
+		if err != nil {
+			return Result{Operation: OpTunnel, Err: err}
+		}
+		cfg["through"] = string(b)
+	}
 	if p, ok := o.state.Get("PERSONA_TYPE"); ok {
 		cfg["persona"] = p
 	}

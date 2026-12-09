@@ -17,6 +17,7 @@ import (
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/exitnode"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/profile"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/takeover"
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/tunnel"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/vpn"
 )
 
@@ -67,6 +68,48 @@ func inTerminal(what string, args ...string) tea.Cmd {
 // sideChoices is what can run next to a connection, in the order w offers it.
 var sideChoices = [][]string{nil, {"tor"}, {"i2p"}, {"tor", "i2p"}}
 
+// wrapChoices are the ways h offers to carry WireGuard.
+var (
+	wrapChoices = []string{"", vpn.WrapUDP, vpn.WrapQUIC, vpn.WrapTLS}
+	wrapNames   = []string{"what works", "plain UDP", "inside QUIC", "inside TLS"}
+)
+
+// nextVia is the next connection the tunnel can run through: tor, then every
+// saved profile but the one in use.
+func (m tunnelModel) nextVia(proto string) string {
+	choices := []string{"", "tor"}
+	cur := ""
+	if p := m.pickedProfile(proto); p != nil {
+		cur = p.Name
+	}
+	for _, p := range m.profiles {
+		if p.Name != cur {
+			choices = append(choices, p.Name)
+		}
+	}
+	for i, c := range choices {
+		if c == m.via {
+			return choices[(i+1)%len(choices)]
+		}
+	}
+	return ""
+}
+
+// hops is the connection to run through, for the start.
+func (m tunnelModel) hops() []tunnel.Hop {
+	switch m.via {
+	case "":
+		return nil
+	case "tor", "i2p":
+		return []tunnel.Hop{{Name: m.via, Tunnel: m.via}}
+	}
+	if i := indexOf(m.profiles, m.via); i >= 0 {
+		p := m.profiles[i]
+		return []tunnel.Hop{{Name: p.Name, Tunnel: p.Tunnel, Config: p.ConfigPath}}
+	}
+	return nil
+}
+
 // takesOptions reports whether kill switch and side networks apply.
 func takesOptions(proto, mode string) bool {
 	return proto != "" && proto != "tun2socks" && mode != "socks"
@@ -88,7 +131,7 @@ func (m tunnelModel) exitArgs(name string) []string {
 func (m tunnelModel) upArgs(names ...string) []string {
 	args := append([]string{"vpn", "up"}, names...)
 	if m.mode == "socks" {
-		return append(args, "--mode", vpn.ModeProxy)
+		return m.routeArgs(append(args, "--mode", vpn.ModeProxy))
 	}
 	args = append(args, "--mode", vpn.ModeFull)
 	if w := sideChoices[m.side]; len(w) > 0 {
@@ -97,7 +140,7 @@ func (m tunnelModel) upArgs(names ...string) []string {
 	if m.kill {
 		args = append(args, "--kill-switch")
 	}
-	return args
+	return m.routeArgs(args)
 }
 
 // ── Exit deployment form ────────────────────────────────────────────────────
@@ -386,4 +429,15 @@ func exitNotes(k knownExit) []string {
 		notes = append(notes, "Websites see the TCP fingerprint of "+k.Name+", not your persona.")
 	}
 	return notes
+}
+
+// routeArgs adds what the connection runs through and how WireGuard travels.
+func (m tunnelModel) routeArgs(args []string) []string {
+	if m.via != "" {
+		args = append(args, "--through", m.via)
+	}
+	if w := wrapChoices[m.wrap]; w != "" {
+		args = append(args, "--wrap", w)
+	}
+	return args
 }
