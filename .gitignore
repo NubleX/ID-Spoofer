@@ -47,3 +47,6 @@ dist/
 
 # Downloaded by packaging/wintun.sh
 idspoof/packaging/wintun/
+
+# Session memory of the remember plugin
+.remember/
