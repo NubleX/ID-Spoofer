@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -8,6 +9,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/boot"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/profile"
@@ -130,5 +133,49 @@ func TestFailoverNeedsAProfile(t *testing.T) {
 	m.tunnel.reload()
 	if _, cmd := press(t, m, "f"); cmd == nil {
 		t.Error("failover does not start")
+	}
+}
+
+// The tabs and keys stay on the screen, and the rest can be reached.
+func TestLongPagesScroll(t *testing.T) {
+	m := testTUI(t)
+	m.width, m.height = 100, 24
+	m.activeTab = tabStatus
+	m.status.scanned = true
+	var b strings.Builder
+	for i := range 60 {
+		fmt.Fprintf(&b, "row %d\n", i)
+	}
+	m.status.page = b.String()
+	if v := m.View(); lipgloss.Height(v) > 24 || !strings.Contains(v, "Quit") || !strings.Contains(v, "Status") || strings.Contains(v, "row 59") {
+		t.Fatalf("%d lines:\n%s", lipgloss.Height(v), v)
+	}
+	first := m.View()
+	m, _ = press(t, m, "j")
+	if m.View() == first {
+		t.Error("j does not scroll")
+	}
+	m, _ = press(t, m, "k")
+	if m.View() != first {
+		t.Error("k does not scroll back")
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if next.(mainModel).View() == first {
+		t.Error("the arrow does not scroll")
+	}
+	m, _ = press(t, m, "G")
+	if !strings.Contains(m.View(), "row 59") {
+		t.Error("the end cannot be reached")
+	}
+	m, _ = press(t, m, "j", "j", "j", "g")
+	if m.View() != first {
+		t.Error("g does not go to the top")
+	}
+}
+
+func TestColumnsIgnoreColours(t *testing.T) {
+	got := columns("%-6s|%6s|%-2s|", "\x1b[31mab\x1b[0m", "\x1b[1mcd\x1b[0m", "long")
+	if plain := ansi.Strip(got); plain != "ab    |    cd|long|" {
+		t.Errorf("%q", plain)
 	}
 }

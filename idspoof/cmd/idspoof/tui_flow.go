@@ -78,10 +78,11 @@ type flowModel struct {
 	genLines []string
 
 	// exits overlay: the installed exits, and profiles made without sudo.
-	exits    []knownExit
-	adoptN   int
-	armed    string // exit to remove when r is pressed again
-	exitNote string
+	exits      []knownExit
+	exitStates map[string]string
+	adoptN     int
+	armed      string // exit to remove when r is pressed again
+	exitNote   string
 
 	// boot overlay: what is saved, what is selected, why it cannot be saved.
 	bootNow     boot.Config
@@ -845,9 +846,9 @@ func (m mainModel) viewOverlay(width int) string {
 			nowText += " (default)"
 		}
 		b.WriteString(sPanelTitle.Render(f.title) + "\n\n")
-		b.WriteString(fmt.Sprintf("%-22s %s\n", sTableHeader.Render("At the next start"), sTableRow.Render(nowText)))
-		b.WriteString(fmt.Sprintf("%-22s %s\n", sTableHeader.Render("Selected in the TUI"), sChecked.Render(f.bootProp.Summary())))
-		b.WriteString(fmt.Sprintf("%-22s %s\n\n", sTableHeader.Render("Service"), sTableRow.Render(f.bootSvc)))
+		b.WriteString(columns("%-22s %s\n", sTableHeader.Render("At the next start"), sTableRow.Render(nowText)))
+		b.WriteString(columns("%-22s %s\n", sTableHeader.Render("Selected in the TUI"), sChecked.Render(f.bootProp.Summary())))
+		b.WriteString(columns("%-22s %s\n\n", sTableHeader.Render("Service"), sTableRow.Render(f.bootSvc)))
 		note := "Set before the network comes up, so the first DHCP request already carries it. Saving changes nothing now; it counts from the next start. " +
 			"A kill switch saved here is not asked about again, and .onion/.i2p next to the tunnel is not part of it. "
 		if runtime.GOOS == "linux" {
@@ -893,7 +894,7 @@ func (m mainModel) viewOverlay(width int) string {
 	case ovForm, ovPaste:
 		b.WriteString(sPanelTitle.Render(f.title) + "\n\n")
 		for i, in := range f.inputs {
-			b.WriteString(fmt.Sprintf("%-22s %s\n", sTableHeader.Render(f.labels[i]), in.View(f.reveal)))
+			b.WriteString(columns("%-22s %s\n", sTableHeader.Render(f.labels[i]), in.View(f.reveal)))
 		}
 		if f.kind == ovPaste {
 			b.WriteString("\n" + f.area.View(w-6, 10) + "\n")

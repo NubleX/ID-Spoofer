@@ -92,7 +92,6 @@ type (
 	startTunnelMsg struct{}
 	stopTunnelMsg  struct{}
 	autoTunnelMsg  struct{}
-	openDeployMsg  struct{}
 )
 
 func newTunnelModel() tunnelModel {
@@ -181,11 +180,12 @@ func (m tunnelModel) Update(msg tea.Msg) (tunnelModel, tea.Cmd) {
 	if !isKey {
 		return m, nil
 	}
-	if k := key.String(); k != "d" {
+	k := strings.ToLower(key.String())
+	if k != "d" {
 		m.delArm = ""
 	}
 	proto := m.cursorProto()
-	switch key.String() {
+	switch k {
 	case "up", "k":
 		if m.cursor > 0 {
 			m.cursor--
@@ -290,8 +290,6 @@ func (m tunnelModel) Update(msg tea.Msg) (tunnelModel, tea.Cmd) {
 			break
 		}
 		return m, func() tea.Msg { return autoTunnelMsg{} }
-	case "e":
-		return m, func() tea.Msg { return openDeployMsg{} }
 	case "x":
 		return m, func() tea.Msg { return stopTunnelMsg{} }
 	}

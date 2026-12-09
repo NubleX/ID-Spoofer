@@ -92,11 +92,11 @@ func resolveExit(arg string) (name string, r sshRemote, err error) {
 			if exitOpts.sshPort != 0 {
 				port = exitOpts.sshPort
 			}
-			return k.Name, sshRemote{k.Target, port}, nil
+			return k.Name, sshRemote{host: k.Target, port: port}, nil
 		}
 	}
 	_, host, err := splitTarget(arg)
-	return deployName(host), sshRemote{arg, exitOpts.sshPort}, err
+	return deployName(host), sshRemote{host: arg, port: exitOpts.sshPort}, err
 }
 
 func init() {
@@ -107,7 +107,7 @@ func init() {
 			return nil
 		}
 		for _, k := range all {
-			fmt.Printf("  %-20s %-28s %s\n", k.Name, k.Target, exitState(k))
+			fmt.Printf("  %-20s %-28s %s\n", k.Name, k.Target, exitState(k, false))
 		}
 		return nil
 	}}
@@ -147,15 +147,19 @@ func init() {
 	exitCmd.AddCommand(list, start, move, adopt)
 }
 
-func exitState(k knownExit) string {
-	r := sshRemote{k.Target, k.SSHPort}
+// exitSilent begins the state of an exit that could not be asked.
+const exitSilent = "no answer: "
+
+// exitState asks an exit how it is. Silent never stops to ask for a password.
+func exitState(k knownExit, silent bool) string {
+	r := sshRemote{host: k.Target, port: k.SSHPort, silent: silent}
 	t, err := exitnode.Probe(r)
 	if err != nil {
-		return "no answer: " + err.Error()
+		return exitSilent + err.Error()
 	}
 	st, err := exitnode.State(r, t)
 	if err != nil {
-		return err.Error()
+		return exitSilent + err.Error()
 	}
 	return st
 }

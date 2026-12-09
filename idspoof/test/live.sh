@@ -17,8 +17,9 @@ in_ns() { ip netns exec $NS "$@"; }
 vpn() { in_ns "$W/idspoof" --state-dir "$W/state" vpn "$@"; }
 log() {
 	echo "--- log"; grep -v 'i2pd: \|trace: ' "$W/state/vpn.log"
-	echo "--- i2pd, start"; grep 'i2pd: ' "$W/state/vpn.log" | head -60
-	echo "--- i2pd, most frequent"; grep 'i2pd: ' "$W/state/vpn.log" | sed -E 's/^[^ ]+ [^ ]+ i2pd: [^ ]+ //; s/[A-Za-z0-9~=-]{20,}/ID/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -40
+	echo "--- i2pd, start"; grep 'i2pd: ' "$W/state/vpn.log" | grep -v 'RouterInfo added\|No profile' | awk 'NR<=60 {print}' 
+	echo "--- i2pd, about names and pages"; grep -i "i2pd: .*\(addressbook\|socks\|leaseset\|tunnel.*creat\)" "$W/state/vpn.log" | awk "NR<=60 {print}"
+	echo "--- i2pd, most frequent"; grep 'i2pd: ' "$W/state/vpn.log" | sed -E 's/^[^ ]+ [^ ]+ i2pd: [^ ]+ //; s/[A-Za-z0-9~=-]{20,}/ID/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | awk 'NR<=60 {print}'
 }
 trap cleanup EXIT
 

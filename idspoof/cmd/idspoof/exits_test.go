@@ -118,11 +118,14 @@ func TestAdoptProfilesMadeWithoutSudo(t *testing.T) {
 
 func TestExitsOverlay(t *testing.T) {
 	m := testTUI(t)
-	if m = m.openExits(); m.flow.kind != ovForm {
+	if m, _ = m.openExits(); m.flow.kind != ovForm {
 		t.Error("with no exit the form should open")
 	}
 	phoneIn(t, cfg.StateDir)
-	m = m.openExits()
+	m, look := m.openExits()
+	if look == nil {
+		t.Error("the exits are not asked how they are")
+	}
 	if v := m.viewOverlay(110); m.flow.kind != ovExits || !strings.Contains(v, "phone") || !strings.Contains(v, "8022") {
 		t.Fatalf("overlay %d:\n%s", m.flow.kind, v)
 	}
@@ -148,6 +151,18 @@ func TestExitsOverlay(t *testing.T) {
 	m.flow.inputs[0].text = "192.168.1.50"
 	if _, cmd := m.submitForm(); cmd == nil {
 		t.Error("the new address is not used")
+	}
+}
+
+// Every key the list offers must do something or say why not.
+func TestExitKeysAreNeverSilent(t *testing.T) {
+	m := testTUI(t)
+	m.flow.kind, m.flow.adoptN = ovExits, 1
+	for _, k := range []string{"c", "s", "a", "r", "S", "R"} {
+		next, _ := press(t, m, k)
+		if !strings.Contains(next.viewOverlay(110), "press i") || next.flow.exitNote == "" {
+			t.Errorf("%s says nothing", k)
+		}
 	}
 }
 

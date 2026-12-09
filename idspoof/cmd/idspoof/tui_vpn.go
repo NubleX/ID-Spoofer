@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strconv"
 	"strings"
 	"time"
@@ -21,13 +22,20 @@ import (
 // Work that asks questions of its own (SSH passwords, host keys, the kill
 // switch) gets the real terminal while the interface steps aside.
 
-type termRun struct{ *exec.Cmd }
+type termRun struct {
+	*exec.Cmd
+	what string
+}
 
 func (t termRun) SetStdin(r io.Reader)  { t.Stdin = r }
 func (t termRun) SetStdout(w io.Writer) { t.Stdout = w }
 func (t termRun) SetStderr(w io.Writer) { t.Stderr = w }
 
 func (t termRun) Run() error {
+	fmt.Fprintf(t.Stdout, "\n%s. This can take a moment; Ctrl+C stops it.\n\n", t.what)
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt) // Ctrl+C is for the command, not for us
+	defer signal.Stop(stop)
 	err := t.Cmd.Run()
 	if err != nil {
 		fmt.Fprintf(t.Stdout, "\nThat did not work: %v\n", err)
@@ -50,7 +58,7 @@ func inTerminal(what string, args ...string) tea.Cmd {
 		return func() tea.Msg { return termDoneMsg{what: what, err: err} }
 	}
 	all := append([]string{"--state-dir", cfg.StateDir, "--boot-config", bootConfigPath}, args...)
-	return tea.Exec(termRun{exec.Command(self, all...)}, func(err error) tea.Msg {
+	return tea.Exec(termRun{exec.Command(self, all...), "idspoof " + strings.Join(args, " ")}, func(err error) tea.Msg {
 		return termDoneMsg{what: what, err: err, exits: args[0] == "exit"}
 	})
 }
@@ -64,11 +72,24 @@ func takesOptions(proto, mode string) bool {
 }
 
 // autoArgs is the command that tries every saved profile in turn.
-func (m tunnelModel) autoArgs() []string {
-	args := []string{"vpn", "up", "auto", "--mode", vpn.ModeFull}
-	if m.mode == "socks" {
-		return append(args[:4], vpn.ModeProxy)
+func (m tunnelModel) autoArgs() []string { return m.upArgs("auto") }
+
+// exitArgs connects to an exit, with SSH in reserve.
+func (m tunnelModel) exitArgs(name string) []string {
+	for _, p := range m.profiles {
+		if p.Name == name+"-ssh" {
+			return m.upArgs(name, p.Name)
+		}
 	}
+	return m.upArgs(name)
+}
+
+func (m tunnelModel) upArgs(names ...string) []string {
+	args := append([]string{"vpn", "up"}, names...)
+	if m.mode == "socks" {
+		return append(args, "--mode", vpn.ModeProxy)
+	}
+	args = append(args, "--mode", vpn.ModeFull)
 	if w := sideChoices[m.side]; len(w) > 0 {
 		args = append(args, "--with", strings.Join(w, ","))
 	}
@@ -160,32 +181,46 @@ func (m mainModel) submitDeploy() (tea.Model, tea.Cmd) {
 
 const movePreset = "exit-move"
 
-// openExits lists the installed exits, or goes straight to the form when there
-// is nothing to list.
-func (m mainModel) openExits() mainModel {
-	m.flow.exits = readExits(cfg.StateDir)
-	m.flow.adoptN = len(adoptable(callerState()))
-	m.flow.armed, m.flow.exitNote = "", ""
-	if len(m.flow.exits) == 0 && m.flow.adoptN == 0 {
-		return m.openDeploy()
+type exitStateMsg struct{ name, state string }
+
+// openExits lists the installed exits and asks each how it is. With nothing to
+// list it goes straight to the form.
+func (m mainModel) openExits() (mainModel, tea.Cmd) {
+	f := &m.flow
+	f.exits = readExits(cfg.StateDir)
+	f.adoptN = len(adoptable(callerState()))
+	f.armed, f.exitNote = "", ""
+	m.scroll = 0
+	if len(f.exits) == 0 && f.adoptN == 0 {
+		return m.openDeploy(), nil
 	}
-	m.flow.pcursor = min(m.flow.pcursor, max(len(m.flow.exits)-1, 0))
-	m.flow.kind = ovExits
-	return m
+	f.pcursor = min(f.pcursor, max(len(f.exits)-1, 0))
+	f.kind = ovExits
+	return m, m.askExits()
 }
 
-func (m mainModel) updateExits(k string) (tea.Model, tea.Cmd) {
+func (m *mainModel) askExits() tea.Cmd {
+	m.flow.exitStates = map[string]string{}
+	var cmds []tea.Cmd
+	for _, k := range m.flow.exits {
+		cmds = append(cmds, func() tea.Msg { return exitStateMsg{k.Name, exitState(k, true)} })
+	}
+	return tea.Batch(cmds...)
+}
+
+func (m mainModel) updateExits(key string) (tea.Model, tea.Cmd) {
 	f := &m.flow
 	var cur knownExit
 	if f.pcursor < len(f.exits) {
 		cur = f.exits[f.pcursor]
 	}
-	if k != "r" {
+	key = strings.ToLower(key)
+	if key != "r" {
 		f.armed = ""
 	}
 	f.exitNote = ""
-	switch k {
-	case "esc":
+	switch key {
+	case "esc", "q", "e":
 		f.kind = ovNone
 		return m, nil
 	case "up", "k":
@@ -196,25 +231,34 @@ func (m mainModel) updateExits(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "n":
 		return m.openDeploy(), nil
-	case "c":
-		return m, inTerminal("exit check", "exit", "list")
 	case "i":
 		if f.adoptN == 0 {
+			f.exitNote = "there is nothing to bring over"
 			return m, nil
 		}
 		names, err := adoptFrom(callerState())
-		m = m.openExits()
 		m.tunnel.reload()
+		m, cmd := m.openExits()
 		m.flow.exitNote = "brought over " + strings.Join(names, ", ")
 		if err != nil {
 			m.flow.exitNote = "not everything was brought over: " + err.Error()
 		}
+		return m, cmd
+	case "c", "s", "a", "r", "enter":
+	default:
 		return m, nil
 	}
 	if cur.Name == "" {
+		f.exitNote = "there is no exit here yet: press i to bring yours over, or n for a new one"
 		return m, nil
 	}
-	switch k {
+	switch key {
+	case "enter":
+		f.kind = ovNone
+		return m, inTerminal("connection", m.tunnel.exitArgs(cur.Name)...)
+	case "c":
+		cmd := m.askExits()
+		return m, cmd
 	case "s":
 		return m, inTerminal("exit start", "exit", "start", cur.Name)
 	case "a":
@@ -259,25 +303,40 @@ func (m mainModel) viewExits(w int) string {
 	for i, k := range m.flow.exits {
 		where := k.Target
 		if k.SSHPort != 0 {
-			where += fmt.Sprintf(", SSH port %d", k.SSHPort)
+			where += fmt.Sprintf(" port %d", k.SSHPort)
 		}
 		st, mark := sUnchecked, "  "
 		if i == m.flow.pcursor {
 			st, mark = sCursor, "\u25b8 "
 		}
-		b.WriteString(st.Render(fmt.Sprintf("%s%-20s", mark, k.Name)) + " " + sTableDim.Render(where) + "\n")
+		state, known := m.flow.exitStates[k.Name]
+		shown := sFail.Render("no answer")
+		switch {
+		case !known:
+			shown = sTableDim.Render("asking...")
+		case state == exitnode.StateRunning:
+			shown = sOK.Render(state)
+		case state == exitnode.StateStopped:
+			shown = sWarn.Render(state + ": press s")
+		}
+		b.WriteString(columns("%-20s %-28s %s\n", st.Render(mark+k.Name), sTableDim.Render(where), shown))
+		if why, bad := strings.CutPrefix(state, exitSilent); bad {
+			for _, l := range wrapLines([]string{"    " + why}, w-6) {
+				b.WriteString(sTableDim.Render(l) + "\n")
+			}
+		}
 	}
 	if len(m.flow.exits) == 0 {
 		b.WriteString(sTableDim.Render("none yet") + "\n")
 	}
-	b.WriteString("\n" + sTableDim.Render("Connect with the profile of the same name: WireGuard on the Tunnel tab, or f for failover.") + "\n")
+	b.WriteString("\n")
 	if m.flow.adoptN > 0 {
 		b.WriteString(sWarn.Render(fmt.Sprintf("%d profiles made without sudo are not here yet: press i to bring them over", m.flow.adoptN)) + "\n")
 	}
 	if m.flow.exitNote != "" {
 		b.WriteString(sWarn.Render(m.flow.exitNote) + "\n")
 	}
-	b.WriteString("\n" + sHelpBar.Render("[n] new  [c] which ones run  [s] start again  [a] new address  [r] remove  [Esc] close"))
+	b.WriteString("\n" + wrapParts([]string{sHelpBar.Render("[Enter] connect"), sHelpBar.Render("[c] check again"), sHelpBar.Render("[s] start again"), sHelpBar.Render("[a] new address"), sHelpBar.Render("[r] remove"), sHelpBar.Render("[n] new exit"), sHelpBar.Render("[Esc] close")}, w-6))
 	return boxStyle(colorCyan, w).Render(b.String())
 }
 

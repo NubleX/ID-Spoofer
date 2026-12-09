@@ -141,7 +141,7 @@ idspoof exit move phone 192.168.1.50 # its address changed
 sudo idspoof exit adopt              # bring over what you set up without sudo
 ```
 
-In the interface all of this is behind `e` on the Tunnel tab. A build for another kind of machine is downloaded from the release of the same version and checked against its checksum, or given once with `--binary`.
+In the interface all of this is behind `e`. A build for another kind of machine is downloaded from the release of the same version and checked against its checksum, or given once with `--binary`.
 
 ### Kill switch
 
@@ -310,10 +310,12 @@ idspoof version
 | `A` | Apply the selection (shows a preview first; a 30 s auto-revert guard follows) |
 | `R` | Restore: everything, MAC only, persona only, or the tunnel only |
 | `B` | New identity at every start: save the selection, host name yes or no, switch off |
+| `E` | Your exits: connect (`Enter`), check, start again, new address, remove, new |
+| `j` `k`, arrows, `PgUp` `PgDn` | Scroll the Dashboard and Status tabs; `PgUp` and `PgDn` work everywhere |
 | `L` | Reopen the last result |
 | Tunnel tab: `n` `p` `g` `t` `m` `d` | New profile from a preset, paste a config, generate keys, test, toggle mode, delete |
 | Tunnel tab: `u` `f` `x` | Connect, connect with failover over all profiles, stop |
-| Tunnel tab: `s` `w` `e` | Kill switch, Tor and I2P next to the connection, your exits: new, which ones run, start again, new address, remove |
+| Tunnel tab: `s` `w` | Kill switch, Tor and I2P next to the connection |
 | Status tab: `t` `z` | Take over from competing components, undo it |
 | Forms: `Ctrl+G` `Ctrl+R` `Ctrl+T` `Ctrl+S` | Generate field, generate all, show secrets, save |
 

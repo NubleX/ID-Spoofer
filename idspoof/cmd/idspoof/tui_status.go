@@ -2,8 +2,11 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"runtime"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/netident"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/takeover"
@@ -14,7 +17,20 @@ import (
 type statusModel struct {
 	others  []takeover.Finding // what else controls the identity
 	scanned bool
+	page    string // read in the background: it runs a dozen programs
+	looping bool
 }
+
+type (
+	statusPage string
+	statusTick struct{}
+)
+
+func statusTickCmd() tea.Cmd {
+	return tea.Tick(5*time.Second, func(time.Time) tea.Msg { return statusTick{} })
+}
+
+func readStatus() tea.Msg { return statusPage(buildStatus(100)) }
 
 // takeoverMsg asks for the terminal to switch the others off, or back on.
 type takeoverMsg struct{ undo bool }
@@ -36,6 +52,14 @@ func (m statusModel) Update(msg tea.Msg) (statusModel, tea.Cmd) {
 }
 
 func (m statusModel) View(width int) string {
+	if m.page == "" {
+		return m.othersPanel(width) + "\n" + sTableDim.Render("  reading the system...")
+	}
+	return m.othersPanel(width) + "\n" + m.page
+}
+
+// buildStatus describes the system as it is now.
+func buildStatus(width int) string {
 	var b strings.Builder
 
 	// ── Hostname ──
@@ -47,7 +71,7 @@ func (m statusModel) View(width int) string {
 	if name.Original != "" {
 		by = "set for this start, really " + name.Original
 	}
-	b.WriteString(fmt.Sprintf("  %-22s %s  %s\n",
+	b.WriteString(columns("  %-22s %s  %s\n",
 		sTableHeader.Render("Hostname"),
 		sTableRow.Render(name.Current),
 		sTableDim.Render("["+by+"]")))
@@ -57,13 +81,11 @@ func (m statusModel) View(width int) string {
 	if pt, ok := stateM.Get("PERSONA_TYPE"); ok && pt != "" {
 		personaType = pt
 	}
-	b.WriteString(fmt.Sprintf("  %-22s %s\n",
+	b.WriteString(columns("  %-22s %s\n",
 		sTableHeader.Render("Active Persona"),
 		sSpoofed.Render(personaType)))
 
 	b.WriteString("\n")
-
-	b.WriteString(m.othersPanel(width))
 
 	// ── Network Interfaces + MACs ──
 	b.WriteString(sPanelTitle.Render("  INTERFACES") + "\n")
@@ -71,13 +93,15 @@ func (m statusModel) View(width int) string {
 
 	origMACs, _ := stateM.Get("ORIG_MACS")
 	origMap := parseMACState(origMACs)
-	for name, mac := range currentMACMap() {
+	macs := currentMACMap()
+	for _, name := range slices.Sorted(maps.Keys(macs)) {
+		mac := macs[name]
 		orig := origMap[name]
 		tag := sTableDim.Render("[original]")
 		if orig != "" && !strings.EqualFold(orig, mac) {
 			tag = sSpoofed.Render("[spoofed]")
 		}
-		b.WriteString(fmt.Sprintf("  %-14s %-20s %s\n",
+		b.WriteString(columns("  %-14s %-20s %s\n",
 			sTableRow.Render(name), sTableRow.Render(mac), tag))
 	}
 	b.WriteString("\n")
@@ -119,7 +143,7 @@ func (m statusModel) View(width int) string {
 		if r.hint != "" {
 			hint = sTableDim.Render("  (" + r.hint + ")")
 		}
-		b.WriteString(fmt.Sprintf("  %-22s %s%s%s\n",
+		b.WriteString(columns("  %-22s %s%s%s\n",
 			sTableHeader.Render(r.label), sTableRow.Render(val), tag, hint))
 	}
 	b.WriteString("\n")

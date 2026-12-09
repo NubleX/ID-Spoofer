@@ -32,12 +32,12 @@ func (p *linuxProber) Probe() (*NetworkState, error) {
 // --- Interfaces via `ip -j link show` ---
 
 type ipLink struct {
-	Ifname   string `json:"ifname"`
-	LinkType string `json:"link_type"`
-	Operstate string `json:"operstate"`
-	Address  string `json:"address"`
-	MTU      int    `json:"mtu"`
-	Flags    []string `json:"flags"`
+	Ifname    string   `json:"ifname"`
+	LinkType  string   `json:"link_type"`
+	Operstate string   `json:"operstate"`
+	Address   string   `json:"address"`
+	MTU       int      `json:"mtu"`
+	Flags     []string `json:"flags"`
 }
 
 func (p *linuxProber) probeInterfaces(ns *NetworkState) {
@@ -345,7 +345,7 @@ func (p *linuxProber) detectVPNs(ns *NetworkState) {
 			vpn := VPNStatus{Active: true, Name: "WireGuard", Iface: iface.Name}
 			vpn.Endpoint = wgEndpoint(iface.Name)
 			// Check if it's Mullvad specifically.
-			if strings.Contains(iface.Name, "mullvad") || isMullvadEndpoint(vpn.Endpoint) {
+			if strings.Contains(iface.Name, "mullvad") {
 				vpn.Name = "Mullvad VPN"
 			}
 			ns.VPNs = append(ns.VPNs, vpn)
@@ -359,20 +359,8 @@ func (p *linuxProber) detectVPNs(ns *NetworkState) {
 			ns.VPNs = append(ns.VPNs, VPNStatus{Active: true, Name: "Tailscale", Iface: iface.Name})
 		}
 	}
-
-	// Check for Mullvad daemon process even without wg interface visible.
-	if processRunning("mullvad-daemon") {
-		found := false
-		for _, v := range ns.VPNs {
-			if strings.Contains(v.Name, "Mullvad") {
-				found = true
-				break
-			}
-		}
-		if !found {
-			ns.VPNs = append(ns.VPNs, VPNStatus{Active: true, Name: "Mullvad VPN", Iface: "(daemon)"})
-		}
-	}
+	// The service of a VPN app runs whether it is connected or not, so only its
+	// interface counts.
 }
 
 // wgEndpoint returns the endpoint for a WireGuard interface.
@@ -386,12 +374,6 @@ func wgEndpoint(iface string) string {
 		return lines[1]
 	}
 	return strings.TrimSpace(string(out))
-}
-
-// isMullvadEndpoint checks if the endpoint IP belongs to Mullvad's known ranges.
-func isMullvadEndpoint(endpoint string) bool {
-	// Mullvad endpoints are typically on well-known ports 51820 or 53.
-	return strings.Contains(endpoint, ":51820") || strings.Contains(endpoint, "mullvad")
 }
 
 // --- Tunnel detection ---

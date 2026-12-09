@@ -178,12 +178,16 @@ func runExit(*cobra.Command, []string) error {
 // sshRemote runs scripts through the system's ssh, as the person who called
 // sudo, so their keys, agent and known hosts apply.
 type sshRemote struct {
-	host string
-	port int
+	host   string
+	port   int
+	silent bool // fail instead of asking for a password
 }
 
 func (s sshRemote) args() []string {
 	a := []string{"-o", "ConnectTimeout=15"}
+	if s.silent {
+		a = []string{"-o", "ConnectTimeout=6", "-o", "BatchMode=yes"}
+	}
 	if s.port != 0 {
 		a = append(a, "-p", strconv.Itoa(s.port))
 	}
@@ -233,7 +237,7 @@ func runDeploy(_ *cobra.Command, a []string) error {
 	if err != nil {
 		return err
 	}
-	r := sshRemote{a[0], exitOpts.sshPort}
+	r := sshRemote{host: a[0], port: exitOpts.sshPort}
 	say := func(s string) { fmt.Println("  " + s) }
 	fmt.Printf("Looking at %s...\n", ui.Bold(host))
 	t, err := exitnode.Probe(r)

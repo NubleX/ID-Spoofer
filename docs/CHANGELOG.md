@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Proxy mode** - a local SOCKS5 port that needs no root
 - **Tor and I2P next to a connection** (`--with tor,i2p`) - `.onion` and `.i2p` names go there, everything else to the chosen exit
 - **Own exits** (`idspoof exit`) - `exit deploy user@host` turns another machine into a WireGuard exit over SSH, without root there. There is a build for Android, tested in Termux on Android 15, also behind InviZible Pro
-- **Exits by name** - `exit list`, `start`, `move`, `remove` and `adopt`, all in the TUI behind `e` on the Tunnel tab
+- **Exits by name** - `exit list`, `start`, `move`, `remove` and `adopt`, all in the TUI behind `e`
 - **Persona through the VPN** - TCP packets inside WireGuard carry the persona on all three systems. `exit deploy --kernel` passes them on unchanged
 - **Kill switch** (`--kill-switch`) - off by default, goes away after 30 seconds unless confirmed
 - **New identity at every boot** - host name, MAC, DHCP name and persona that belong together, set before the network starts. On by default on Linux, `idspoof boot on` on macOS and Windows
@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An installed but disconnected Mullvad was reported as an active VPN, and any WireGuard server on port 51820 as Mullvad
+- Pages that do not fit the terminal were cut off; they scroll now, and the tabs and keys stay visible. Columns line up
 - The DHCP host name of a persona was written with a key NetworkManager does not know, so the real host name was sent
 - WireGuard failed without `resolvconf` or with IPv6 switched off; Tor, Hysteria and Shadowsocks looped or used the wrong port in transparent mode
 - `restore` stops a tunnel that another command started, also after a failover
