@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Chains** (`vpn up --through`): one connection inside another, such as a WireGuard server through a phone or Tor. The persona survives, because only the last server unpacks the packets
+- **Wrapped WireGuard**: exits also take it inside QUIC and TLS on the next port; the client falls back from plain to QUIC to TLS by itself (`--wrap` to choose). Uses quic-go (MIT)
 - `idspoof browser`, and `O` in the TUI: a throwaway Firefox whose user agent, platform, graphics and fonts match the persona; `--uniform` for Mullvad Browser or Tor Browser
 - **VPN client** (`idspoof vpn`) for Linux, macOS and Windows: WireGuard (built in), Tor, I2P, SSH, Shadowsocks, SOCKS5, HTTP, Hysteria2 and Tor over VPN, with `import`, `list`, `check` and failover between profiles. First part of #31
 - **Full mode** - all traffic through one device. DNS is encrypted and goes through the tunnel, IPv6 is blocked when the tunnel has none, `/etc/resolv.conf` is never edited, and a helper puts routes and DNS back if the program crashes
