@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `idspoof browser`, and `O` in the TUI: a throwaway Firefox whose user agent, platform, graphics and fonts match the persona; `--uniform` for Mullvad Browser or Tor Browser
 - **VPN client** (`idspoof vpn`) for Linux, macOS and Windows: WireGuard (built in), Tor, I2P, SSH, Shadowsocks, SOCKS5, HTTP, Hysteria2 and Tor over VPN, with `import`, `list`, `check` and failover between profiles. First part of #31
 - **Full mode** - all traffic through one device. DNS is encrypted and goes through the tunnel, IPv6 is blocked when the tunnel has none, `/etc/resolv.conf` is never edited, and a helper puts routes and DNS back if the program crashes
 - **Proxy mode** - a local SOCKS5 port that needs no root
@@ -38,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `restore --mac` and `restore --netident` switched the VPN off too
+- A persona applied or restored while connected did not reach the running tunnel
+- `vpn status` without sudo said "Not connected" while a tunnel started with sudo was running
 - An installed but disconnected Mullvad was reported as an active VPN, and any WireGuard server on port 51820 as Mullvad
 - Pages that do not fit the terminal were cut off; they scroll now, and the tabs and keys stay visible. Columns line up
 - The DHCP host name of a persona was written with a key NetworkManager does not know, so the real host name was sent

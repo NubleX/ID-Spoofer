@@ -272,6 +272,8 @@ func printVPN(st vpn.Status) {
 	}
 	if st.Persona != "" && st.Tunnel == "wireguard" {
 		fmt.Printf("  packets look like %s; websites see that only if the exit passes them on unchanged\n", st.Persona)
+	} else if st.Persona != "" {
+		fmt.Printf("  websites see the TCP fingerprint of the exit, not the %s persona\n", st.Persona)
 	}
 	switch st.Kill {
 	case vpn.KillOn:

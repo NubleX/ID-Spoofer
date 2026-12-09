@@ -28,6 +28,9 @@ Dropped: the check for duplicate MAC addresses. A clash is too unlikely to justi
 
 ## Later
 
+- A chain of two connections, such as your phone first and a WireGuard provider after it: a new address, your persona, and a provider that does not see yours.
+- A persona through a rooted Android phone (`--kernel` there). No rooted phone to test on.
+- `idspoof browser` for Chromium browsers, and tested on macOS, Windows and with Firefox from a snap. So far only Linux with Firefox ESR 153.
 - URnetwork. `urnet-client` v4.0.6 was tried and left out: its SOCKS mode and its modes without a TUN device send traffic directly instead of through the network. Its Go library could be linked instead.
 - AmneziaWG, to hide WireGuard from network filters.
 - The mesh of #31: libp2p, Sentinel, Nym, Mysterium.

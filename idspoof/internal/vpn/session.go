@@ -29,16 +29,19 @@ func LogPath(dir string) string { return filepath.Join(dir, "vpn.log") }
 
 type request struct {
 	Cmd string `json:"cmd"`
+	Arg string `json:"arg,omitempty"`
 }
 
-func ask(dir, cmd string) (Status, error) {
+func ask(dir, cmd string) (Status, error) { return send(dir, request{Cmd: cmd}) }
+
+func send(dir string, q request) (Status, error) {
 	c, err := net.DialTimeout("unix", sockPath(dir), 2*time.Second)
 	if err != nil {
 		return Status{}, err
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(20 * time.Second))
-	if err := json.NewEncoder(c).Encode(request{cmd}); err != nil {
+	if err := json.NewEncoder(c).Encode(q); err != nil {
 		return Status{}, err
 	}
 	var st Status
@@ -202,6 +205,11 @@ func serveControl(l net.Listener, r *Runner, stop func()) {
 			var q request
 			if json.NewDecoder(io.LimitReader(c, 4096)).Decode(&q) != nil {
 				return
+			}
+			if q.Cmd == "persona" {
+				if err := r.SetPersona(q.Arg); err != nil {
+					r.env.Logf("persona: %v", err)
+				}
 			}
 			json.NewEncoder(c).Encode(r.Status())
 			switch q.Cmd {

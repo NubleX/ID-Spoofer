@@ -16,6 +16,7 @@ import (
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/state"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/tunnel"
 	"github.com/NubleX/ID-Spoofer/idspoof/internal/ui"
+	"github.com/NubleX/ID-Spoofer/idspoof/internal/vpn"
 )
 
 // Orchestrator runs selected spoofing operations using the platform's spoofers.
@@ -285,6 +286,7 @@ func (o *Orchestrator) applyNetIdent(opts Options) Result {
 		ui.Progress("Configuring TCP/IP stack + iptables + NFQUEUE...", 50)
 	}
 
+	vpn.Reshape(o.state.Dir(), string(pt)) // a tunnel that is already up
 	if err := ns.Apply(persona); err != nil {
 		o.logger.Warn("network persona applied with warnings", "err", err)
 		return Result{Operation: OpNetIdent, Success: true,
@@ -337,6 +339,7 @@ func (o *Orchestrator) restoreNetIdent(quiet bool) Result {
 	} {
 		o.state.Delete(key)
 	}
+	vpn.Reshape(o.state.Dir(), "")
 
 	if !quiet {
 		ui.Progress("Network persona restored to original", 100)

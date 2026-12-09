@@ -150,9 +150,33 @@ In the interface all of this is behind `e`. A build for another kind of machine 
 - macOS: programs running as root are not blocked.
 - Windows: the block ends if ID-Spoofer itself crashes.
 
-### Persona through the VPN
+### What a website sees
 
-Websites see your persona only if the exit passes packets on unchanged: ordinary WireGuard servers, or your own with `exit deploy --kernel` (Linux and root). Through Tor, I2P, SSH, a proxy or a rootless exit they see the exit's fingerprint.
+Three things identify you separately: your address, the shape of your packets (TCP fingerprint), and what your browser says about itself. No single setting covers all three.
+
+| Connection | Address | TCP fingerprint | Browser |
+|---|---|---|---|
+| None, persona applied | yours | your persona | `idspoof browser` |
+| WireGuard server or provider | the server's | your persona, if the server passes packets on unchanged, as ordinary ones do | `idspoof browser` |
+| Own Linux server, `exit deploy --kernel` | the server's | your persona | `idspoof browser` |
+| Own machine or phone without root | that machine's; on your own network that is the same as yours | that machine's | `idspoof browser` |
+| Tor, I2P, SSH, SOCKS5, HTTP, Shadowsocks, Hysteria | the exit's | the exit's | `idspoof browser`, or `--uniform` |
+
+For a new address and a persona at once, use a WireGuard server or `exit deploy --kernel`. A persona applied or restored while connected reaches the running tunnel.
+
+### Browser
+
+Packets can look like Windows while the browser says Linux in plain text. Canvas, fonts and graphics can even single out one machine, also through Tor.
+
+```bash
+idspoof browser                      # Firefox that matches the active persona
+idspoof browser --persona macos --timezone Europe/Paris
+idspoof browser --uniform            # Mullvad Browser or Tor Browser
+```
+
+`browser` opens Firefox with a new profile that is deleted when you close it. User agent, platform, graphics name and fonts match the persona, and the canvas changes every time. Your own profile is not touched, and the browser never runs as root. In the TUI it is `O`.
+
+Limits: your other browsers still say what they are. Only windows, macos and linux are possible, because a desktop cannot pass for a phone. Fonts the persona has and you lack stay missing, emoji and Asian text may look different, and screen size, number of processor cores and the TLS handshake are Firefox's and yours. A website that looks closely can notice that something is pretended. `--uniform` takes the other way: a browser in which all users look the same.
 
 ## What works where
 
@@ -312,6 +336,7 @@ idspoof version
 | `B` | New identity at every start: save the selection, host name yes or no, switch off |
 | `E` | Your exits: connect (`Enter`), check, start again, new address, remove, new |
 | `j` `k`, arrows, `PgUp` `PgDn` | Scroll the Dashboard and Status tabs; `PgUp` and `PgDn` work everywhere |
+| `O` | Open a browser that matches the persona |
 | `L` | Reopen the last result |
 | Tunnel tab: `n` `p` `g` `t` `m` `d` | New profile from a preset, paste a config, generate keys, test, toggle mode, delete |
 | Tunnel tab: `u` `f` `x` | Connect, connect with failover over all profiles, stop |

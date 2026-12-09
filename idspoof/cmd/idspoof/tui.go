@@ -167,6 +167,10 @@ func (m mainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "e", "E":
 			return m.openExits()
 
+		case "o", "O":
+			m.lastMsg, m.lastOK = "opening the browser...", true
+			return m, openBrowser
+
 		case "s", "S":
 			if m.activeTab == tabTunnel && msg.String() == "s" {
 				break // s is the kill switch on the tunnel tab
@@ -509,6 +513,7 @@ func (m mainModel) renderHelpBar() string {
 		{"L", "Last result"},
 		{"B", "Boot"},
 		{"E", "Exits"},
+		{"O", "Browser"},
 		{"Tab", "Switch"},
 		{"1-5", "Jump"},
 		{"\u2191\u2193/jk", "Nav"},

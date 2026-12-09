@@ -9,8 +9,6 @@ import (
 	"os"
 	"sync"
 	"time"
-
-	"github.com/NubleX/ID-Spoofer/idspoof/internal/netident"
 )
 
 // Modes.
@@ -76,6 +74,7 @@ type Runner struct {
 	trial   time.Duration
 	confirm chan struct{}
 
+	shape *shaper // nil in proxy mode
 	names *fakeNames
 	side  map[string]*sideNet // by network: onion, i2p
 
@@ -148,14 +147,12 @@ func NewRunner(job Job, env Env) (*Runner, error) {
 		st: Status{State: StateConnecting, Mode: job.Mode, With: job.With, PID: os.Getpid()}}
 	if job.Mode == ModeFull {
 		r.env.Packets = true
-		if job.Persona != "" {
-			w, err := netident.NewRewriter(netident.PersonaType(job.Persona))
-			if err != nil {
-				return nil, err
-			}
-			r.env.persona = w
-			r.st.Persona = job.Persona
+		r.shape = &shaper{}
+		if err := r.shape.set(job.Persona); err != nil {
+			return nil, err
 		}
+		r.env.persona = r.shape
+		r.st.Persona = job.Persona
 		r.st.DNS = job.DNS
 		if job.DNS == "" {
 			r.st.DNS = DefaultDNS
