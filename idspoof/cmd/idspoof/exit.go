@@ -276,7 +276,7 @@ func runDeploy(_ *cobra.Command, a []string) error {
 	if _, err := store.Save(profile.Profile{Name: name, Tunnel: "wireguard"}, d.Config); err != nil {
 		return err
 	}
-	if err := rememberExit(knownExit{Name: name, Target: a[0], SSHPort: exitOpts.sshPort}); err != nil {
+	if err := rememberExit(knownExit{Name: name, Target: a[0], SSHPort: exitOpts.sshPort, Kernel: exitOpts.kernel}); err != nil {
 		return err
 	}
 	logger.Info("exit deployed", "host", host, "profile", name)

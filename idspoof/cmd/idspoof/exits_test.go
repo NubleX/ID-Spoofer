@@ -197,3 +197,20 @@ func TestFetchBuildChecksTheSum(t *testing.T) {
 		}
 	}
 }
+
+func TestExitNotes(t *testing.T) {
+	for _, c := range []struct {
+		k           knownExit
+		home, print bool
+	}{
+		{knownExit{Name: "phone", Target: "192.168.1.237"}, true, true},
+		{knownExit{Name: "vps", Target: "me@203.0.113.9"}, false, true},
+		{knownExit{Name: "vps", Target: "root@example.org", Kernel: true}, false, false},
+		{knownExit{Name: "box", Target: "root@10.0.0.4", Kernel: true}, true, false},
+	} {
+		got := strings.Join(exitNotes(c.k), " ")
+		if strings.Contains(got, "own network") != c.home || strings.Contains(got, "fingerprint") != c.print {
+			t.Errorf("%s: %q", c.k.Target, got)
+		}
+	}
+}

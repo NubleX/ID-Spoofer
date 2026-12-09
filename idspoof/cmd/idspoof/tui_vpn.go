@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -330,6 +331,11 @@ func (m mainModel) viewExits(w int) string {
 		b.WriteString(sTableDim.Render("none yet") + "\n")
 	}
 	b.WriteString("\n")
+	if m.flow.pcursor < len(m.flow.exits) {
+		for _, l := range wrapLines(exitNotes(m.flow.exits[m.flow.pcursor]), w-6) {
+			b.WriteString(sTableDim.Render(l) + "\n")
+		}
+	}
 	if m.flow.adoptN > 0 {
 		b.WriteString(sWarn.Render(fmt.Sprintf("%d profiles made without sudo are not here yet: press i to bring them over", m.flow.adoptN)) + "\n")
 	}
@@ -367,3 +373,17 @@ type noticeMsg struct {
 type competitorsMsg []takeover.Finding
 
 func scanCompetitors() tea.Msg { return competitorsMsg(competitors()) }
+
+// exitNotes says what websites see through an exit, which is easily expected
+// to be more than it is.
+func exitNotes(k knownExit) []string {
+	var notes []string
+	host := k.Target[strings.LastIndex(k.Target, "@")+1:]
+	if ip, err := netip.ParseAddr(host); err == nil && (ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
+		notes = append(notes, k.Name+" is on your own network: websites see the same public address as without it, unless it has another way out, such as InviZible.")
+	}
+	if !k.Kernel {
+		notes = append(notes, "Websites see the TCP fingerprint of "+k.Name+", not your persona.")
+	}
+	return notes
+}

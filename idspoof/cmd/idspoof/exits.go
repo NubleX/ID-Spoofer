@@ -33,6 +33,7 @@ type knownExit struct {
 	Name    string `yaml:"name"`
 	Target  string `yaml:"target"` // [user@]host
 	SSHPort int    `yaml:"ssh_port,omitempty"`
+	Kernel  bool   `yaml:"kernel,omitempty"` // passes packets on unchanged
 }
 
 func (k knownExit) valid() bool {
