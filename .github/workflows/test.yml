@@ -34,6 +34,10 @@ jobs:
           cache-dependency-path: idspoof/go.sum
       - run: go vet ./...
       - run: go test ${{ runner.os != 'Windows' && '-race' || '' }} ./...
+      # With the race detector on macOS the chain test is ~1000 times slower
+      # and skips itself; run it here without.
+      - if: runner.os == 'macOS'
+        run: go test -count=1 -run 'TestChains$' -v ./internal/vpn
       - run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/idspoof" ./cmd/idspoof && "$RUNNER_TEMP/idspoof" version
 
   network:

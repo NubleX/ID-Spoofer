@@ -5,6 +5,12 @@ All notable changes to the ID-Spoofer project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.10] - Unreleased
+
+### Fixed
+
+- The chain test failed 9 times in 10 on GitHub's macOS machines. Measured: the race detector slows that path about a thousand times there; without it the test takes 0.3 s. It now runs on macOS without the race detector. The TODO note about slow WireGuard inside TLS on macOS was this effect and is removed
+
 ## [2.0.9] - 2026-12-09
 
 ### Added
