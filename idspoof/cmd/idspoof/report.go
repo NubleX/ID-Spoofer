@@ -157,7 +157,7 @@ func interfaceReports(spoofed map[string]string, comp []takeover.Finding) []inte
 		}
 		mac := i.HardwareAddr.String()
 		rep := interfaceReport{Name: i.Name, MAC: mac, Hardware: hw[i.Name]}
-		rep.SetBy = macOwner(i.Name, mac, rep.Hardware, spoofed[i.Name], comp, nmSetting)
+		rep.SetBy = macOwner(i.Name, mac, rep.Hardware, spoofed[i.Name], comp, nmSetting, macPolicy())
 		out = append(out, rep)
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Name < out[b].Name })
@@ -165,8 +165,9 @@ func interfaceReports(spoofed map[string]string, comp []takeover.Finding) []inte
 }
 
 // macOwner names the component that chose the current address. nm returns the
-// saved network in use on an interface and its cloned-mac-address setting.
-func macOwner(name, mac, hardware, spoofed string, comp []takeover.Finding, nm func(string) (string, string)) string {
+// saved network in use on an interface and its cloned-mac-address setting,
+// policy says whether our own NetworkManager setting is in place.
+func macOwner(name, mac, hardware, spoofed string, comp []takeover.Finding, nm func(string) (string, string), policy bool) string {
 	switch {
 	case spoofed != "" && strings.EqualFold(spoofed, mac):
 		return "idspoof"
@@ -176,7 +177,7 @@ func macOwner(name, mac, hardware, spoofed string, comp []takeover.Finding, nm f
 	if con, val := nm(name); val != "" {
 		return "NetworkManager (network " + con + ": " + val + ")"
 	}
-	if macPolicy() {
+	if policy {
 		return "idspoof"
 	}
 	for _, f := range takeover.Active(comp) {

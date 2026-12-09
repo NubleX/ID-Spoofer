@@ -15,15 +15,17 @@ func TestMACOwner(t *testing.T) {
 		name, mac, hw, spoofed string
 		comp                   []takeover.Finding
 		nm                     func(string) (string, string)
+		policy                 bool
 		want                   string
 	}{
-		{"ours", a, b, "02:00:00:00:00:01", svc, random, "idspoof"},
-		{"untouched", b, b, "", svc, random, "hardware"},
-		{"network manager", a, b, "", svc, random, "NetworkManager (network Home: random)"},
-		{"old service", a, b, "", svc, none, "macspoof.service"},
-		{"nobody known", a, b, "", nil, none, "unknown"},
+		{"ours", a, b, "02:00:00:00:00:01", svc, random, false, "idspoof"},
+		{"untouched", b, b, "", svc, random, false, "hardware"},
+		{"network manager", a, b, "", svc, random, false, "NetworkManager (network Home: random)"},
+		{"old service", a, b, "", svc, none, false, "macspoof.service"},
+		{"our setting", a, b, "", svc, none, true, "idspoof"},
+		{"nobody known", a, b, "", nil, none, false, "unknown"},
 	} {
-		if got := macOwner("wlan0", c.mac, c.hw, c.spoofed, c.comp, c.nm); got != c.want {
+		if got := macOwner("wlan0", c.mac, c.hw, c.spoofed, c.comp, c.nm, c.policy); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}
