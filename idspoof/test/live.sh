@@ -47,9 +47,10 @@ istor || { log; exit 1; }
 ok=; for _ in 1 2 3 4; do page http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/ && ok=1 && break; done
 [[ -n "$ok" ]] || { echo "the .onion site did not load"; log; exit 1; }
 # Volunteers run these sites; any one of them shows that I2P works.
-ok=; for _ in $(seq 9); do
-	for site in i2p-projekt.i2p reg.i2p stats.i2p; do page "http://$site/" 2>"$W/why" && ok=1 && break 2; echo "$site: $(tail -1 "$W/why")"; done
-	sleep 10
+# The first page can take minutes, and a refusal comes at once.
+ok=; end=$((SECONDS + 600)); while ((SECONDS < end)); do
+	for site in i2p-projekt.i2p reg.i2p stats.i2p; do page "http://$site/" 2>"$W/why" && ok=1 && break 2; done
+	echo "$SECONDS s: $(tail -1 "$W/why")"; sleep 15
 done
 [[ -n "$ok" ]] || { echo "no .i2p site loaded"; log; exit 1; }
 vpn down

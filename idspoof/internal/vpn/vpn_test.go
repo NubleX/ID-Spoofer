@@ -114,12 +114,14 @@ func echoThroughExit(t *testing.T, out Outbound) {
 		t.Fatal(err)
 	}
 	client := http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{DialContext: d.(proxy.ContextDialer).DialContext}}
+	start := time.Now()
 	resp, err := client.Get(at(web.URL, "198.51.100.1"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
+	t.Logf("%d bytes in %s", len(body), time.Since(start).Round(time.Millisecond))
 	if err != nil || string(body) != big {
 		t.Fatalf("got %d bytes, %v; want %d", len(body), err, len(big))
 	}
