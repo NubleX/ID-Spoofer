@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `docs/MANUAL.md`: every command and screen; new screenshots and demo, recorded on a made-up machine
 - `V` in the TUI: the connection log, live
 - **Tor bridges**: `vpn up tor-snowflake` and `tor-obfs4`, with the built-in bridges of Tor Browser, presets in the TUI, and the transport program found by itself
 - The local SOCKS5 port carries UDP too (UDP ASSOCIATE)
@@ -44,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A bridge program in a Windows short path (with `~`) was refused
+- The README named `--mac-only` and `--netident-only`; the flags are `--mac` and `--netident`
 - Through Tor, names are resolved by Tor itself. Many DNS servers refuse Tor exits, and the encrypted fallback timed out until the connection was restarted
 - Selecting None on the Tunnel tab left a running tunnel on; it now stops it
 - `restore --mac` and `restore --netident` switched the VPN off too

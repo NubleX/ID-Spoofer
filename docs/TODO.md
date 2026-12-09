@@ -34,6 +34,11 @@ Dropped: the check for duplicate MAC addresses. A clash is too unlikely to justi
 - Wrapped WireGuard to a provider: only exits of ID-Spoofer offer QUIC and TLS. Providers would need MASQUE or their own obfuscation.
 - URnetwork. `urnet-client` v4.0.6 was tried and left out: its SOCKS mode and its modes without a TUN device send traffic directly instead of through the network. Its Go library could be linked instead.
 - AmneziaWG, to hide WireGuard from network filters.
+- Psiphon ([psiphon-tunnel-core](https://github.com/Psiphon-Labs/psiphon-tunnel-core), GPL-3.0 like ID-Spoofer). Checked 2026-12-09, not built. The open-source client reaches the public Psiphon network only with a config that Psiphon Inc. gives its own apps and partners (`PropagationChannelId`, `SponsorId`, server list keys); the repository has placeholders. Values copied out of their apps are not an option. The plan when it is built:
+  - Run `psiphon-tunnel-core` as a separate program, as with Tor, not linked in: it is not in Debian, so the user installs it.
+  - A profile takes a Psiphon config file: one from Psiphon, or one for the user's own `psiphond` server (`TargetServerEntry`).
+  - `exit deploy --psiphon` sets up `psiphond` on the user's server over SSH, which gives Psiphon's obfuscation (OSSH, meek, TLS, QUIC) without Psiphon's network.
+  - Full mode passes the local relay as `UpstreamProxyURL`, so Psiphon's own traffic does not loop into the tunnel.
 - The mesh of #31: libp2p, Sentinel, Nym, Mysterium.
 - A phone exit does not start by itself after the phone restarts, and WireGuard to it gets no answer while a VPN app runs there (SSH does).
 - Wi-Fi MAC changes on macOS and Windows: no test machine with Wi-Fi.

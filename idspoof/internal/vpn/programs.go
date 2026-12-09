@@ -97,7 +97,7 @@ func (t *TorConf) findTransports() error {
 var (
 	bridgeRe  = regexp.MustCompile(`^[A-Za-z0-9 .:,;=/+_\[\]-]{8,600}$`)
 	countryRe = regexp.MustCompile(`^[a-z]{2}$`)
-	pathRe    = regexp.MustCompile(`^[A-Za-z0-9 _./:\\()-]+$`)
+	pathRe    = regexp.MustCompile(`^[A-Za-z0-9 _./:\\()~-]+$`)
 )
 
 // torrc takes the data directory, which stays between sessions: Tor keeps its

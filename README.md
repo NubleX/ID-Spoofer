@@ -3,16 +3,21 @@
 
 # ID-Spoofer v2.0.9
 
+[![Tests](https://github.com/NubleX/ID-Spoofer/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/NubleX/ID-Spoofer/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/NubleX/ID-Spoofer?sort=semver)](https://github.com/NubleX/ID-Spoofer/releases)
 ![License](https://img.shields.io/badge/license-GPL%20v3-blue.svg)
 ![Version](https://img.shields.io/badge/version-2.0.9-green.svg)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey.svg)
-![Language](https://img.shields.io/badge/language-Go-00ADD8.svg)
+![Go](https://img.shields.io/github/go-mod/go-version/NubleX/ID-Spoofer?filename=idspoof%2Fgo.mod)
+![VPN](https://img.shields.io/badge/VPN-WireGuard%20%7C%20Tor%20%7C%20I2P%20%7C%20SSH-6f42c1.svg)
 ![Status](https://img.shields.io/badge/status-active-brightgreen.svg)
 [![Go Reference](https://pkg.go.dev/badge/github.com/NubleX/ID-Spoofer/idspoof.svg)](https://pkg.go.dev/github.com/NubleX/ID-Spoofer/idspoof)
 
 </div>
 
 ID-Spoofer gives your machine another identity on the network and sends its traffic out through a connection you choose. It sets the host name, MAC addresses and the TCP/IP behaviour of Windows, macOS, Linux, iOS or Android, and it is a VPN client: WireGuard, Tor, I2P, SSH, Shadowsocks and other proxies, or your own server as the exit. One Go program for Linux, macOS and Windows, with a terminal interface and a command line. Made for penetration testing and security assessments.
+
+**[Read the manual](docs/MANUAL.md)** for every command and screen, step by step.
 
 ## Quick start
 
@@ -32,7 +37,7 @@ sudo idspoof exit deploy me@server    # or turn a server of yours into the exit
 <div align="center">
   <img src="assets/images/idspoof_final.gif" width="800" alt="ID-Spoofer interactive TUI demo"/>
   <br/>
-  <sub><b>ID-Spoofer</b> — Multi-OS TCP/IP identity projection + protocol encapsulation &nbsp;·&nbsp; <a href="https://www.idarti.com">idarti.com</a></sub>
+  <sub><b>ID-Spoofer 2.0.9</b>: dashboard, persona, a WireGuard connection, the live log, a new exit and the apply preview &nbsp;·&nbsp; <a href="https://www.idarti.com">idarti.com</a></sub>
 </div>
 
 ## Screenshots
@@ -40,23 +45,53 @@ sudo idspoof exit deploy me@server    # or turn a server of yours into the exit
 <div align="center">
 
 **Dashboard**
-<img src="assets/images/screenshot0_dashboard.png" alt="Dashboard: interfaces, active VPNs, default route with VPN detection, listening ports and warnings" width="800"/>
+<img src="assets/images/screenshot0_dashboard.png" alt="Dashboard: interfaces with MAC addresses, detected VPNs, default route and listening ports" width="800"/>
 
-*Live interfaces, active VPNs (Mullvad detected through policy routing), default route and listening ports with their owning processes.*
+*Interfaces and their MAC addresses, detected VPNs, the default route and the ports that listen, with the program that owns each.*
 
 ---
 
-**Tunnel profiles**
-<img src="assets/images/screenshot2_tunnel.png" alt="Tunnel tab: protocol list, profile panel, live tunnel status and log tail" width="800"/>
+**Identity**
+<img src="assets/images/screenshot3_identity.png" alt="Identity tab: MAC spoofing, network persona list and the auto-revert guard" width="800"/>
 
-*Pick a protocol, create or paste a profile from the preset catalog, test it, and watch the live tunnel state and log, all inside the TUI.*
+*Choose new MAC addresses and the system your packets look like. The box explains what each persona changes.*
+
+---
+
+**Tunnel**
+<img src="assets/images/screenshot2_tunnel.png" alt="Tunnel tab: connection types, the profile, how it runs and the live connection" width="800"/>
+
+*Pick a way to connect, make or paste a profile, choose full or proxy mode, a chain or a kill switch, and watch the connection.*
+
+---
+
+**Connection log**
+<img src="assets/images/screenshot4_log.png" alt="Connection log window following vpn.log" width="800"/>
+
+*`V` follows the connection log live: the first place to look when something fails.*
+
+---
+
+**Your own exit**
+<img src="assets/images/screenshot5_exit.png" alt="Form to install an exit on a server or phone over SSH" width="800"/>
+
+*Turn a server or a phone with Termux into your exit, over SSH.*
+
+---
+
+**Apply preview**
+<img src="assets/images/screenshot6_apply.png" alt="Apply preview listing every change and its warnings" width="800"/>
+
+*Every change is listed before it happens; a 30 second auto-revert guard follows.*
 
 ---
 
 **Status**
-<img src="assets/images/screenshot1_status.png" alt="Status tab: spoofed MAC, active macOS persona, modified TCP/IP fingerprint, active tun2socks tunnel" width="800"/>
+<img src="assets/images/screenshot1_status.png" alt="Status tab: competing tools, host name, MAC addresses, TCP/IP values, rules and the tunnel" width="800"/>
 
-*After apply: spoofed MAC, active persona, the modified TCP/IP fingerprint and the running tunnel.*
+*Who else sets your identity, each MAC and whether it is the original, the TCP/IP values, the rules ID-Spoofer owns, and the tunnel.*
+
+<sub>Recorded on a made-up machine in a separate network namespace: the names, addresses and MACs are not real.</sub>
 
 </div>
 
@@ -116,7 +151,7 @@ The NFQUEUE rewriter is pure Go with no CGo and no external C libraries. It buil
 
 Two modes:
 
-- **full** (default as root): all traffic of the machine. DNS goes encrypted through the tunnel (Quad9 unless you pass `--dns`; Mullvad's public DNS if Quad9 refuses the exit), IPv6 is blocked when the tunnel has none, and `/etc/resolv.conf` is never edited. A reboot undoes everything.
+- **full** (default as root): all traffic of the machine. DNS goes encrypted through the tunnel (Quad9 unless you pass `--dns`; Mullvad's public DNS if Quad9 refuses the exit; through Tor, Tor resolves names itself), IPv6 is blocked when the tunnel has none, and `/etc/resolv.conf` is never edited. A reboot undoes everything.
 - **proxy** (default without root): a SOCKS5 port on `127.0.0.1:11080` for the programs you point at it. Nothing else changes.
 
 `--with tor,i2p` runs both next to the connection: `.onion` goes to Tor, `.i2p` to I2P, the rest to the exit you picked.
@@ -308,10 +343,10 @@ sudo idspoof apply --persona linux
 sudo idspoof apply --persona ios
 
 # MAC addresses only
-sudo idspoof apply --mac-only
+sudo idspoof apply --mac
 
 # Network persona only (TCP/IP + DHCP + NFQUEUE)
-sudo idspoof apply --netident-only
+sudo idspoof apply --netident
 
 # Identity and VPN in one step
 sudo idspoof apply --tunnel tor
@@ -334,7 +369,7 @@ sudo idspoof restore --mac
 sudo idspoof restore --netident
 
 # Foreground managed mode: apply the persona, keep it alive while you
-# test, and roll everything back on stop (SIGTERM/SIGINT) — intended
+# test, and roll everything back on stop (SIGTERM/SIGINT), intended
 # for systemd units or a supervised session
 sudo idspoof serve --persona macos --netident
 
@@ -353,6 +388,8 @@ idspoof version
 
 ### TUI keys
 
+The [manual](docs/MANUAL.md#3-the-interface) describes every screen.
+
 | Key | Action |
 |---|---|
 | `1`-`5`, `Tab` | Dashboard, Identity, Tunnel, Traffic, Status |
@@ -364,9 +401,11 @@ idspoof version
 | `O` | Open a browser that matches the persona |
 | `V` | The connection log, live, to see what a connection is doing |
 | `L` | Reopen the last result |
+| `S` | Scan the network again |
 | Tunnel tab: `n` `p` `g` `t` `m` `d` | New profile from a preset, paste a config, generate keys, test, toggle mode, delete |
 | Tunnel tab: `u` `f` `x` | Connect, connect with failover over all profiles, stop |
 | Tunnel tab: `s` `w` | Kill switch, Tor and I2P next to the connection |
+| Tunnel tab: `v` `c` | What the connection runs through, how WireGuard travels |
 | Status tab: `t` `z` | Take over from competing components, undo it |
 | Forms: `Ctrl+G` `Ctrl+R` `Ctrl+T` `Ctrl+S` | Generate field, generate all, show secrets, save |
 
@@ -403,7 +442,7 @@ sudo tcpdump -i any -nn 'tcp[tcpflags] & tcp-syn != 0' -X
 
 ## State management
 
-State is stored in `/var/log/idspoof/state.env` — an atomic key=value file backward-compatible with the v1 Bash format. Keys include `ORIG_MACS`, `ORIG_TTL`, `ORIG_TCP_TIMESTAMPS`, and related sysctl originals. `restore` uses these to fully roll back. The sysctl baseline (`ORIG_TTL` & co.) is captured on the **first** apply only — re-applying without a restore in between keeps the saved baseline instead of recording the persona's own values as the "originals" — and is cleared again on a successful `restore`, so each apply cycle starts from a fresh capture. The NFQUEUE rewriter additionally writes `rewriter.pid` (live PID + persona) and `rewriter.log` (helper output/kernel errors, fresh per daemon) into the same directory. In `serve` mode the rewriter runs in the foreground process instead of the detached helper: `rewriter.pid` is still written (marker `serve`) and the engine stops on SIGTERM/SIGINT, but no `rewriter.log` is produced. `idspoof status` reports the rewriter's real liveness (PID + process check); if the iptables rule is present but no process is draining queue 42, `status` flags it as STALE — that is the "new TCP connections time out" state, and `apply --netident` or `restore --netident` clears it.
+State is stored in `/var/log/idspoof/state.env`, an atomic key=value file backward-compatible with the v1 Bash format. Keys include `ORIG_MACS`, `ORIG_TTL`, `ORIG_TCP_TIMESTAMPS`, and related sysctl originals. `restore` uses these to fully roll back. The sysctl baseline (`ORIG_TTL` & co.) is captured on the **first** apply only. Re-applying without a restore in between keeps the saved baseline instead of recording the persona's own values as the "originals", and it is cleared again on a successful `restore`, so each apply cycle starts from a fresh capture. The NFQUEUE rewriter additionally writes `rewriter.pid` (live PID + persona) and `rewriter.log` (helper output/kernel errors, fresh per daemon) into the same directory. In `serve` mode the rewriter runs in the foreground process instead of the detached helper: `rewriter.pid` is still written (marker `serve`) and the engine stops on SIGTERM/SIGINT, but no `rewriter.log` is produced. `idspoof status` reports the rewriter's real liveness (PID + process check); if the iptables rule is present but no process is draining queue 42, `status` flags it as STALE: that is the "new TCP connections time out" state, and `apply --netident` or `restore --netident` clears it.
 
 ## Architecture
 
@@ -441,15 +480,37 @@ The original Bash toolkit is in the git history.
 - [x] Phase 7: GitHub Actions CI + goreleaser multi-platform releases
 - [x] Phase 8: TUI-native control (profiles, presets, preview and revert guard), boot daemon, .deb/.rpm packages
 - [x] Phase 9: VPN client on Linux, macOS and Windows, own exits, kill switch, identity per boot, takeover
+- [x] 2.0.9: chains, WireGuard inside QUIC or TLS, Tor bridges (Snowflake, obfs4), a browser that matches the persona, the live connection log
+- [ ] Later: Psiphon, AmneziaWG, the mesh of [#31](https://github.com/NubleX/ID-Spoofer/issues/31). Details in [docs/TODO.md](docs/TODO.md)
 
 ## Acknowledgements
 
-Thanks to the teams whose open-source work makes this possible:
+Thanks to the people and teams whose open-source work makes this possible.
 
-- **[Charm](https://github.com/charmbracelet)** — [Bubble Tea](https://github.com/charmbracelet/bubbletea) and [Lip Gloss](https://github.com/charmbracelet/lipgloss) power the interactive TUI. Genuinely excellent libraries.
-- **[spf13/cobra](https://github.com/spf13/cobra)** — the CLI framework behind every subcommand.
-- **[pythops/oryx](https://github.com/pythops/oryx)** — TUI network traffic monitor whose design inspired the Traffic tab's live bandwidth and connection display.
-- **[anthonyalayo]([https://github.com/anthonyalayo])** — Helping me improve the project.
+**Libraries in the program**
+
+- **[WireGuard](https://www.wireguard.com/)**: [wireguard-go](https://git.zx2c4.com/wireguard-go) by Jason A. Donenfeld, the WireGuard client and exits, and the signed `wintun.dll` for Windows.
+- **[gVisor](https://gvisor.dev/)**: its network stack carries the packets of full mode and the exits.
+- **[xjasonlyu/tun2socks](https://github.com/xjasonlyu/tun2socks)**: proxy connections, SOCKS5 and Shadowsocks.
+- **[quic-go](https://github.com/quic-go/quic-go)**: WireGuard inside QUIC.
+- **[tailscale/wf](https://github.com/tailscale/wf)**: the Windows Filtering Platform behind the kill switch on Windows.
+- **[Charm](https://github.com/charmbracelet)**: [Bubble Tea](https://github.com/charmbracelet/bubbletea), [Bubbles](https://github.com/charmbracelet/bubbles) and [Lip Gloss](https://github.com/charmbracelet/lipgloss) power the interface, and [VHS](https://github.com/charmbracelet/vhs) recorded the demo above.
+- **[spf13/cobra](https://github.com/spf13/cobra)**: the command line.
+- **[Go](https://go.dev/)** and its `x/net` and `x/sys` packages, and **[go-yaml](https://github.com/go-yaml/yaml)**.
+
+**Programs and networks it works with**
+
+- **[The Tor Project](https://www.torproject.org/)**: Tor, [Snowflake](https://snowflake.torproject.org/), [lyrebird and obfs4](https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird), and the volunteers who run relays, bridges and Snowflake proxies.
+- **[PurpleI2P](https://github.com/PurpleI2P/i2pd)**: i2pd, and the I2P volunteers who run the reseed servers and outproxies.
+- **[Quad9](https://quad9.net/)** and **[Mullvad](https://mullvad.net/)**: public encrypted DNS.
+- **[OpenSSH](https://www.openssh.com/)**, **[Hysteria](https://github.com/apernet/hysteria)** and **[Termux](https://termux.dev/)**.
+- **[Mullvad Browser](https://mullvad.net/browser)**, **[Tor Browser](https://www.torproject.org/download/)** and **[Firefox](https://www.mozilla.org/firefox/)**.
+
+**Ideas and help**
+
+- **[pythops/oryx](https://github.com/pythops/oryx)**: its design inspired the Traffic tab.
+- **[InviZible Pro](https://github.com/Gedsh/InviZible)**: the idea of running Tor, I2P and encrypted DNS side by side.
+- **[anthonyalayo](https://github.com/anthonyalayo)**: helping improve the project.
 
 ## Legal disclaimer
 
